@@ -127,11 +127,11 @@ export default class RequestModal extends FormModal {
   onsubmit(e) {
     e.preventDefault();
 
-    this.alert = null;
+    this.alertAttrs = null;
 
     const currentAttr = this.attrs.nickname ? app.session.user.displayName() : app.session.user.username();
     if (this.username() === currentAttr) {
-      this.hide();
+      this.alertAttrs = { type: 'error', content: app.translator.trans(`${this.translationPrefix}.unchanged_message`) };
       return;
     }
 

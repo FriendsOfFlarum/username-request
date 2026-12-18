@@ -5,6 +5,7 @@ import RequestModal from '../components/RequestModal';
 
 import type Mithril from 'mithril';
 import type ItemList from 'flarum/common/utils/ItemList';
+import type SettingsPage from 'flarum/forum/components/SettingsPage';
 
 export default function addRequestSetting() {
   extend('flarum/forum/components/SettingsPage', 'accountItems', function (items: ItemList<Mithril.Children>) {
@@ -20,12 +21,15 @@ export default function addRequestSetting() {
     );
   });
 
-  extend('flarum/forum/components/SettingsPage', 'accountItems', function (items: ItemList<Mithril.Children>) {
-    if (!app.initializers.has('flarum/nicknames')) return;
+  extend('flarum/forum/components/SettingsPage', 'accountItems', function (this: SettingsPage, items: ItemList<Mithril.Children>) {
+    if (!app.initializers.has('flarum-nicknames')) return;
 
     if (app.forum.attribute<string>('displayNameDriver') !== 'nickname') return;
 
     if (!app.forum.attribute<boolean>('canRequestNickname')) return;
+
+    // flarum/nicknames already shows its own "Change Nickname" button to users who may edit their nickname directly.
+    if (this.user?.attribute<boolean>('canEditNickname')) return;
 
     items.add(
       'nickname-request',

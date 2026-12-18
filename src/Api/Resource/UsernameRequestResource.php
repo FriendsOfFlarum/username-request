@@ -82,7 +82,7 @@ class UsernameRequestResource extends AbstractDatabaseResource
                 ->eagerLoad(['user']),
             Endpoint\Create::make()
                 ->authenticated()
-                ->can('user.requestUsername')
+                ->can(fn (FlarumContext $context) => $this->isNicknameRequest($context) ? 'user.requestNickname' : 'user.requestUsername')
                 ->defaultInclude(['user']),
             Endpoint\Update::make()
                 ->authenticated()
@@ -105,8 +105,7 @@ class UsernameRequestResource extends AbstractDatabaseResource
                 ->writable()
                 ->set(function (UsernameRequest $usernameRequest, ?string $username, FlarumContext $context) {
                     $actor = $context->getActor();
-                    $body = $context->request->getParsedBody();
-                    $forNickname = $body['data']['attributes']['forNickname'] ?? false;
+                    $forNickname = $this->isNicknameRequest($context);
 
                     $attr = $forNickname ? 'nickname' : 'username';
 
@@ -184,8 +183,7 @@ class UsernameRequestResource extends AbstractDatabaseResource
             }
         }
 
-        $body = $context->request->getParsedBody();
-        $forNickname = $body['data']['attributes']['forNickname'] ?? false;
+        $forNickname = $this->isNicknameRequest($context);
 
         // Find or create username request for this user and type
         $model = UsernameRequest::firstOrNew([
@@ -199,6 +197,17 @@ class UsernameRequestResource extends AbstractDatabaseResource
         $model->created_at = Carbon::now();
 
         return $model;
+    }
+
+    /**
+     * Read from Context::body(), as the saved attributes are, so the permission check, validation and
+     * request lookup agree with the stored flag even when a non-JSON content type leaves the parsed body empty.
+     *
+     * @param FlarumContext $context
+     */
+    protected function isNicknameRequest(Context $context): bool
+    {
+        return (bool) ($context->body()['data']['attributes']['forNickname'] ?? false);
     }
 
     /**

@@ -101,6 +101,12 @@ class UsernameRequestApiTest extends TestCase
     #[Test]
     public function member_can_create_nickname_request(): void
     {
+        $this->prepareDatabase([
+            'group_permission' => [
+                ['group_id' => Group::MEMBER_ID, 'permission' => 'user.requestNickname'],
+            ],
+        ]);
+
         $response = $this->send(
             $this->request('POST', '/api/username-requests', [
                 'authenticatedAs' => 2,
@@ -124,6 +130,114 @@ class UsernameRequestApiTest extends TestCase
         $body = json_decode((string) $response->getBody(), true);
         $this->assertEquals('CoolNickname', $body['data']['attributes']['requestedUsername']);
         $this->assertTrue($body['data']['attributes']['forNickname']);
+    }
+
+    #[Test]
+    public function member_with_only_nickname_permission_can_create_nickname_request(): void
+    {
+        $this->onlyNicknamePermissionForMembers();
+
+        $response = $this->send($this->createRequest(2, 'CoolNickname', true, 'too-obscure'));
+
+        $this->assertResponseStatus($response, 201);
+        $this->assertTrue(UsernameRequest::where('user_id', 2)->where('for_nickname', true)->exists());
+    }
+
+    #[Test]
+    public function member_with_only_nickname_permission_cannot_create_username_request(): void
+    {
+        $this->onlyNicknamePermissionForMembers();
+
+        $response = $this->send($this->createRequest(2, 'newname', false, 'too-obscure'));
+
+        $this->assertResponseStatus($response, 403);
+        $this->assertFalse(UsernameRequest::where('user_id', 2)->exists());
+    }
+
+    #[Test]
+    public function member_without_nickname_permission_cannot_create_nickname_request(): void
+    {
+        $response = $this->send($this->createRequest(2, 'CoolNickname', true, 'too-obscure'));
+
+        $this->assertResponseStatus($response, 403);
+        $this->assertFalse(UsernameRequest::where('user_id', 2)->exists());
+    }
+
+    #[Test]
+    public function member_without_either_permission_cannot_create_requests(): void
+    {
+        $this->app();
+        $this->database()->table('group_permission')
+            ->where('group_id', Group::MEMBER_ID)
+            ->where('permission', 'user.requestUsername')
+            ->delete();
+
+        $this->assertResponseStatus($this->send($this->createRequest(2, 'newname', false, 'too-obscure')), 403);
+        $this->assertResponseStatus($this->send($this->createRequest(2, 'CoolNickname', true, 'too-obscure')), 403);
+        $this->assertFalse(UsernameRequest::where('user_id', 2)->exists());
+    }
+
+    #[Test]
+    public function nickname_permission_is_checked_when_body_is_not_sent_as_json(): void
+    {
+        // Users with a linked login provider skip the password check, so only the permission check stands in the way.
+        $this->prepareDatabase([
+            'login_providers' => [
+                ['user_id' => 2, 'provider' => 'github', 'identifier' => 'normal-github', 'created_at' => Carbon::now()],
+            ],
+        ]);
+
+        $response = $this->send(
+            $this->createRequest(2, 'CoolNickname', true, null)->withHeader('Content-Type', 'text/plain')
+        );
+
+        $this->assertResponseStatus($response, 403);
+        $this->assertFalse(UsernameRequest::where('user_id', 2)->exists());
+    }
+
+    #[Test]
+    public function guest_cannot_create_nickname_request(): void
+    {
+        $response = $this->send($this->createRequest(null, 'CoolNickname', true, null));
+
+        $this->assertResponseStatus($response, 401);
+    }
+
+    private function onlyNicknamePermissionForMembers(): void
+    {
+        $this->prepareDatabase([
+            'group_permission' => [
+                ['group_id' => Group::MEMBER_ID, 'permission' => 'user.requestNickname'],
+            ],
+        ]);
+
+        $this->app();
+        $this->database()->table('group_permission')
+            ->where('group_id', Group::MEMBER_ID)
+            ->where('permission', 'user.requestUsername')
+            ->delete();
+    }
+
+    private function createRequest(?int $actorId, string $name, bool $forNickname, ?string $password): \Psr\Http\Message\ServerRequestInterface
+    {
+        $json = [
+            'data' => [
+                'type'       => 'username-requests',
+                'attributes' => [
+                    'requestedUsername' => $name,
+                    'forNickname'       => $forNickname,
+                ],
+            ],
+        ];
+
+        if ($password !== null) {
+            $json['meta'] = ['password' => $password];
+        }
+
+        return $this->request('POST', '/api/username-requests', array_filter([
+            'authenticatedAs' => $actorId,
+            'json'            => $json,
+        ]));
     }
 
     #[Test]
