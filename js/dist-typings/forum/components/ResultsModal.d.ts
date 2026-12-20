@@ -1,5 +1,5 @@
 import Modal, { IInternalModalAttrs } from 'flarum/common/components/Modal';
-import type UsernameRequest from '../models/UsernameRequest';
+import type UsernameRequest from '../../common/models/UsernameRequest';
 import type User from 'flarum/common/models/User';
 import type Mithril from 'mithril';
 export interface ResultsModalAttrs extends IInternalModalAttrs {

@@ -13,7 +13,6 @@ export default class RequestModal extends FormModal<import("flarum/common/compon
     deleteLoading: boolean | undefined;
     successAlert: number | undefined;
     onsubmit(e: any): void;
-    alert: any;
     submitLoading: boolean | undefined;
     onerror(error: any): void;
 }
