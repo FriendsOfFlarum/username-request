@@ -19,7 +19,7 @@ class UserPolicy extends AbstractPolicy
     public function clearUsernameHistory(User $actor, User $user): ?string
     {
         // Checked first so actors without the permission never load the target's groups.
-        if (! $actor->hasPermission('user.clearUsernameHistory') || $actor->isAdmin()) {
+        if (!$actor->hasPermission('user.clearUsernameHistory') || $actor->isAdmin()) {
             return null;
         }
 
