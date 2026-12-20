@@ -1,7 +1,7 @@
 import Extend from 'flarum/common/extenders';
 import User from 'flarum/common/models/User';
 import Forum from 'flarum/common/models/Forum';
-import UsernameRequest from './models/UsernameRequest';
+import UsernameRequest from '../common/models/UsernameRequest';
 
 import RequestsPage from './components/RequestsPage';
 import ProfilePage from './components/ProfilePage';

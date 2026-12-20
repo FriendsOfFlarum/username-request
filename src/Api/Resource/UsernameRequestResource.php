@@ -52,7 +52,7 @@ class UsernameRequestResource extends AbstractDatabaseResource
     }
 
     /**
-     * Scope: moderators see only pending (Sent) requests; users see only their own.
+     * Moderators can reach their own decided requests outside the queue, so they can read and dismiss the outcome.
      *
      * @param Builder<\Illuminate\Database\Eloquent\Model> $query
      * @param FlarumContext                                $context
@@ -60,14 +60,21 @@ class UsernameRequestResource extends AbstractDatabaseResource
     public function scope(Builder $query, Context $context): void
     {
         $actor = $context->getActor();
+        $canModerate = $actor->can('user.viewUsernameRequests');
 
-        if ($actor->can('user.viewUsernameRequests')) {
-            // Moderators: only pending requests needing moderation
+        if ($canModerate && $context->listing(self::class)) {
             $query->where('status', 'Sent');
-        } else {
-            // Users: only their own requests
-            $query->where('user_id', $actor->id);
+
+            return;
         }
+
+        $query->where(function (Builder $query) use ($actor, $canModerate) {
+            $query->where('user_id', $actor->id);
+
+            if ($canModerate) {
+                $query->orWhere('status', 'Sent');
+            }
+        });
     }
 
     public function endpoints(): array
@@ -86,7 +93,7 @@ class UsernameRequestResource extends AbstractDatabaseResource
                 ->defaultInclude(['user']),
             Endpoint\Update::make()
                 ->authenticated()
-                ->visible(fn (UsernameRequest $request, FlarumContext $context) => $context->getActor()->can('user.viewUsernameRequests')),
+                ->visible(fn (UsernameRequest $request, FlarumContext $context) => $request->status === 'Sent' && $context->getActor()->can('user.viewUsernameRequests')),
             Endpoint\Delete::make()
                 ->authenticated()
                 ->visible(
@@ -117,7 +124,7 @@ class UsernameRequestResource extends AbstractDatabaseResource
 
                     // Allow for simply changing the case of a username, ie `user1` to `User1`
                     // The UserValidator will respond by saying `this username has already been taken`, so we bypass if the username is the same
-                    if (Str::lower($actor->username) !== Str::lower($username)) {
+                    if (Str::lower($actor->username) !== Str::lower((string) $username)) {
                         $this->validator->assertValid([$attr => $username]);
                     }
 
@@ -125,14 +132,13 @@ class UsernameRequestResource extends AbstractDatabaseResource
                 }),
 
             Schema\Str::make('status')
-                ->writable(fn () => true)
-                ->set(function (UsernameRequest $usernameRequest, ?string $action, FlarumContext $context) {
-                    $usernameRequest->status = $action;
-                }),
+                ->writableOnUpdate()
+                ->rule('filled')
+                ->in(['Approved', 'Rejected']),
 
             Schema\Str::make('reason')
                 ->nullable()
-                ->writable(fn () => true),
+                ->writableOnUpdate(),
 
             Schema\Boolean::make('forNickname')
                 ->property('for_nickname')
@@ -176,8 +182,7 @@ class UsernameRequestResource extends AbstractDatabaseResource
         }
 
         if ($actor->loginProviders()->count() === 0) {
-            $body = $context->request->getParsedBody();
-            $password = $body['meta']['password'] ?? null;
+            $password = $context->body()['meta']['password'] ?? null;
             if (!is_string($password) || !$actor->checkPassword($password)) {
                 throw new NotAuthenticatedException();
             }
@@ -200,8 +205,8 @@ class UsernameRequestResource extends AbstractDatabaseResource
     }
 
     /**
-     * Read from Context::body(), as the saved attributes are, so the permission check, validation and
-     * request lookup agree with the stored flag even when a non-JSON content type leaves the parsed body empty.
+     * Context::body() falls back to the raw body when a non-JSON content type leaves the parsed body empty,
+     * and the saved attributes come from it, so the checks must read it too.
      *
      * @param FlarumContext $context
      */
@@ -224,7 +229,7 @@ class UsernameRequestResource extends AbstractDatabaseResource
 
             // Allow for simply changing the case of a username, ie `user1` to `User1`
             // The UserValidator will respond by saying `this username has already been taken`, so we bypass if the username is the same
-            if (Str::lower($user->username) !== Str::lower($model->requested_username)) {
+            if (Str::lower($user->username) !== Str::lower((string) $model->requested_username)) {
                 $this->validator->assertValid([$attr => $model->requested_username]);
             }
 

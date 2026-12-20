@@ -585,4 +585,283 @@ class UsernameRequestApiTest extends TestCase
         $user = User::find(1);
         $this->assertEquals('adminrequest', $user->username);
     }
+
+    #[Test]
+    public function requester_cannot_set_status_when_creating(): void
+    {
+        $this->assertCreateWithAttributeIsRefused('status', 'Approved');
+    }
+
+    #[Test]
+    public function requester_cannot_set_reason_when_creating(): void
+    {
+        $this->assertCreateWithAttributeIsRefused('reason', 'self-approved');
+    }
+
+    private function assertCreateWithAttributeIsRefused(string $attribute, string $value): void
+    {
+        $response = $this->send($this->request('POST', '/api/username-requests', [
+            'authenticatedAs' => 2,
+            'json'            => [
+                'data' => [
+                    'type'       => 'username-requests',
+                    'attributes' => [
+                        'requestedUsername' => 'newname',
+                        'forNickname'       => false,
+                        $attribute          => $value,
+                    ],
+                ],
+                'meta' => ['password' => 'too-obscure'],
+            ],
+        ]));
+
+        $this->assertResponseStatus($response, 403);
+        $this->assertSame(0, UsernameRequest::query()->where('user_id', 2)->count());
+    }
+
+    #[Test]
+    public function moderator_cannot_redecide_own_actioned_request(): void
+    {
+        $this->prepareDatabase([
+            'username_requests' => [
+                ['id' => 10, 'user_id' => 1, 'requested_username' => 'adminname', 'status' => 'Rejected', 'for_nickname' => false, 'reason' => 'no', 'created_at' => Carbon::now()],
+            ],
+        ]);
+
+        $response = $this->send($this->decide(1, 10, 'Approved'));
+
+        $this->assertResponseStatus($response, 403);
+        $this->assertSame('admin', User::find(1)->username);
+    }
+
+    #[Test]
+    public function decision_must_be_approved_or_rejected(): void
+    {
+        $this->prepareDatabase([
+            'username_requests' => [
+                ['id' => 10, 'user_id' => 2, 'requested_username' => 'pendinguser', 'status' => 'Sent', 'for_nickname' => false, 'reason' => null, 'created_at' => Carbon::now()],
+            ],
+        ]);
+
+        $response = $this->send($this->decide(1, 10, 'Whatever'));
+
+        $this->assertResponseStatus($response, 422);
+        $this->assertSame('Sent', UsernameRequest::find(10)->status);
+    }
+
+    #[Test]
+    public function approving_a_nickname_reset_succeeds(): void
+    {
+        // A nickname request for the user's own username is stored as null, which resets the nickname.
+        $this->prepareDatabase([
+            User::class => [
+                ['id' => 4, 'username' => 'nicked', 'nickname' => 'Old Nick', 'email' => 'nicked@machine.local', 'is_email_confirmed' => 1],
+            ],
+            'username_requests' => [
+                ['id' => 10, 'user_id' => 4, 'requested_username' => null, 'status' => 'Sent', 'for_nickname' => true, 'reason' => null, 'created_at' => Carbon::now()],
+            ],
+        ]);
+
+        $response = $this->send($this->decide(1, 10, 'Approved'));
+
+        $this->assertResponseStatus($response, 200);
+        $this->assertNull(User::find(4)->nickname);
+    }
+
+    private function decide(int $actorId, int $requestId, string $status): \Psr\Http\Message\ServerRequestInterface
+    {
+        return $this->request('PATCH', '/api/username-requests/'.$requestId, [
+            'authenticatedAs' => $actorId,
+            'json'            => [
+                'data' => [
+                    'type'       => 'username-requests',
+                    'id'         => (string) $requestId,
+                    'attributes' => ['status' => $status],
+                ],
+            ],
+        ]);
+    }
+
+    #[Test]
+    public function session_user_includes_own_pending_requests(): void
+    {
+        $this->prepareDatabase([
+            'username_requests' => [
+                ['id' => 10, 'user_id' => 2, 'requested_username' => 'pendinguser', 'status' => 'Sent', 'for_nickname' => false, 'reason' => null, 'created_at' => Carbon::now()],
+                ['id' => 11, 'user_id' => 2, 'requested_username' => 'PendingNick', 'status' => 'Sent', 'for_nickname' => true, 'reason' => null, 'created_at' => Carbon::now()],
+            ],
+        ]);
+
+        $response = $this->send($this->request('GET', '/api', ['authenticatedAs' => 2]));
+
+        $this->assertResponseStatus($response, 200);
+
+        $user = $this->includedResource($response, 'users', '2');
+        $this->assertSame('10', $user['relationships']['lastUsernameRequest']['data']['id'] ?? null);
+        $this->assertSame('11', $user['relationships']['lastNicknameRequest']['data']['id'] ?? null);
+        $this->assertSame('pendinguser', $this->includedResource($response, 'username-requests', '10')['attributes']['requestedUsername']);
+        $this->assertSame('PendingNick', $this->includedResource($response, 'username-requests', '11')['attributes']['requestedUsername']);
+    }
+
+    #[Test]
+    public function session_user_includes_own_actioned_request_for_moderators(): void
+    {
+        $this->prepareDatabase([
+            'username_requests' => [
+                ['id' => 10, 'user_id' => 1, 'requested_username' => 'adminname', 'status' => 'Rejected', 'for_nickname' => false, 'reason' => 'no', 'created_at' => Carbon::now()],
+            ],
+        ]);
+
+        $response = $this->send($this->request('GET', '/api', ['authenticatedAs' => 1]));
+
+        $this->assertResponseStatus($response, 200);
+        $user = $this->includedResource($response, 'users', '1');
+        $this->assertSame('10', $user['relationships']['lastUsernameRequest']['data']['id'] ?? null);
+        $this->assertSame('Rejected', $this->includedResource($response, 'username-requests', '10')['attributes']['status']);
+    }
+
+    #[Test]
+    public function moderator_can_dismiss_own_actioned_request(): void
+    {
+        $this->prepareDatabase([
+            'username_requests' => [
+                ['id' => 10, 'user_id' => 1, 'requested_username' => 'adminname', 'status' => 'Approved', 'for_nickname' => false, 'reason' => null, 'created_at' => Carbon::now()],
+            ],
+        ]);
+
+        $response = $this->send($this->request('DELETE', '/api/username-requests/10', ['authenticatedAs' => 1]));
+
+        $this->assertResponseStatus($response, 204);
+    }
+
+    #[Test]
+    public function moderation_queue_lists_only_pending_requests(): void
+    {
+        $this->prepareDatabase([
+            'username_requests' => [
+                ['id' => 10, 'user_id' => 1, 'requested_username' => 'adminname', 'status' => 'Approved', 'for_nickname' => false, 'reason' => null, 'created_at' => Carbon::now()],
+                ['id' => 11, 'user_id' => 2, 'requested_username' => 'pendinguser', 'status' => 'Sent', 'for_nickname' => false, 'reason' => null, 'created_at' => Carbon::now()],
+            ],
+        ]);
+
+        $response = $this->send($this->request('GET', '/api/username-requests', ['authenticatedAs' => 1]));
+
+        $this->assertResponseStatus($response, 200);
+        $body = json_decode((string) $response->getBody(), true);
+        $this->assertSame(['11'], array_column($body['data'], 'id'));
+    }
+
+    #[Test]
+    public function other_users_requests_are_not_exposed(): void
+    {
+        $this->prepareDatabase([
+            'username_requests' => [
+                ['id' => 10, 'user_id' => 2, 'requested_username' => 'pendinguser', 'status' => 'Sent', 'for_nickname' => false, 'reason' => null, 'created_at' => Carbon::now()],
+            ],
+        ]);
+
+        $response = $this->send(
+            $this->request('GET', '/api/users/2', ['authenticatedAs' => 1])
+                ->withQueryParams(['include' => 'lastUsernameRequest,lastNicknameRequest'])
+        );
+
+        $this->assertResponseStatus($response, 200);
+        $body = json_decode((string) $response->getBody(), true);
+        $this->assertSame('2', $body['data']['id']);
+        $this->assertArrayNotHasKey('lastUsernameRequest', $body['data']['relationships'] ?? []);
+        $this->assertArrayNotHasKey('lastNicknameRequest', $body['data']['relationships'] ?? []);
+        $this->assertSame([], array_values(array_filter($body['included'] ?? [], fn ($r) => $r['type'] === 'username-requests')));
+    }
+
+    #[Test]
+    public function decision_cannot_be_blank(): void
+    {
+        $this->prepareDatabase([
+            'username_requests' => [
+                ['id' => 10, 'user_id' => 2, 'requested_username' => 'pendinguser', 'status' => 'Sent', 'for_nickname' => false, 'reason' => null, 'created_at' => Carbon::now()],
+            ],
+        ]);
+
+        foreach (['', '   '] as $status) {
+            $response = $this->send($this->decide(1, 10, $status));
+
+            $this->assertResponseStatus($response, 422);
+            $this->assertSame('Sent', UsernameRequest::find(10)->status);
+        }
+    }
+
+    #[Test]
+    public function password_is_checked_when_body_is_not_sent_as_json(): void
+    {
+        $response = $this->send(
+            $this->createRequest(2, 'newname', false, 'too-obscure')
+                ->withHeader('Content-Type', 'text/plain')
+        );
+
+        $this->assertResponseStatus($response, 201);
+        $this->assertSame('newname', UsernameRequest::query()->where('user_id', 2)->value('requested_username'));
+    }
+
+    #[Test]
+    public function moderator_sees_and_dismisses_own_actioned_request_but_queue_stays_pending_only(): void
+    {
+        $this->prepareDatabase([
+            'group_permission' => [
+                ['group_id' => Group::MODERATOR_ID, 'permission' => 'user.viewUsernameRequests'],
+            ],
+            'username_requests' => [
+                ['id' => 10, 'user_id' => 3, 'requested_username' => 'modname', 'status' => 'Approved', 'for_nickname' => false, 'reason' => null, 'created_at' => Carbon::now()],
+                ['id' => 11, 'user_id' => 2, 'requested_username' => 'pendinguser', 'status' => 'Sent', 'for_nickname' => false, 'reason' => null, 'created_at' => Carbon::now()],
+            ],
+        ]);
+
+        $queue = $this->send($this->request('GET', '/api/username-requests', ['authenticatedAs' => 3]));
+        $this->assertResponseStatus($queue, 200);
+        $this->assertSame(['11'], array_column(json_decode((string) $queue->getBody(), true)['data'], 'id'));
+
+        $forum = $this->send($this->request('GET', '/api', ['authenticatedAs' => 3]));
+        $this->assertResponseStatus($forum, 200);
+        $this->assertSame('10', $this->includedResource($forum, 'users', '3')['relationships']['lastUsernameRequest']['data']['id'] ?? null);
+
+        $this->assertResponseStatus($this->send($this->decide(3, 10, 'Rejected')), 403);
+        $this->assertResponseStatus($this->send($this->request('DELETE', '/api/username-requests/10', ['authenticatedAs' => 3])), 204);
+    }
+
+    #[Test]
+    public function moderator_cannot_reach_another_users_actioned_request(): void
+    {
+        $this->prepareDatabase([
+            'group_permission' => [
+                ['group_id' => Group::MODERATOR_ID, 'permission' => 'user.viewUsernameRequests'],
+            ],
+            'username_requests' => [
+                ['id' => 10, 'user_id' => 2, 'requested_username' => 'decided', 'status' => 'Rejected', 'for_nickname' => false, 'reason' => 'no', 'created_at' => Carbon::now()],
+            ],
+        ]);
+
+        $this->assertResponseStatus($this->send($this->decide(3, 10, 'Approved')), 404);
+        $this->assertResponseStatus($this->send($this->request('DELETE', '/api/username-requests/10', ['authenticatedAs' => 3])), 404);
+        $this->assertSame('normal', User::find(2)->username);
+    }
+
+    #[Test]
+    public function forum_payload_still_loads_for_guests(): void
+    {
+        $response = $this->send($this->request('GET', '/api'));
+
+        $this->assertResponseStatus($response, 200);
+    }
+
+    private function includedResource(\Psr\Http\Message\ResponseInterface $response, string $type, string $id): array
+    {
+        $body = json_decode((string) $response->getBody(), true);
+
+        foreach (array_merge([$body['data']], $body['included'] ?? []) as $resource) {
+            if ($resource['type'] === $type && $resource['id'] === $id) {
+                return $resource;
+            }
+        }
+
+        $this->fail("No $type $id in the response.");
+    }
 }

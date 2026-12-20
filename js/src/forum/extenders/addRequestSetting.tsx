@@ -22,7 +22,7 @@ export default function addRequestSetting() {
   });
 
   extend('flarum/forum/components/SettingsPage', 'accountItems', function (this: SettingsPage, items: ItemList<Mithril.Children>) {
-    if (!app.initializers.has('flarum-nicknames')) return;
+    if (!('flarum-nicknames' in flarum.extensions)) return;
 
     if (app.forum.attribute<string>('displayNameDriver') !== 'nickname') return;
 
