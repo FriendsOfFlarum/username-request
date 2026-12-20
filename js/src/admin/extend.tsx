@@ -18,6 +18,23 @@ export default [
     )
     .permission(
       () => ({
+        icon: 'fas fa-history',
+        label: app.translator.trans('fof-username-request.admin.permissions.view_history'),
+        permission: 'user.viewUsernameHistory',
+        allowGuest: true,
+      }),
+      'view'
+    )
+    .permission(
+      () => ({
+        icon: 'fas fa-history',
+        label: app.translator.trans('fof-username-request.admin.permissions.clear_history'),
+        permission: 'user.clearUsernameHistory',
+      }),
+      'moderate'
+    )
+    .permission(
+      () => ({
         icon: 'fa fa-user-edit',
         label: app.translator.trans('fof-username-request.admin.permissions.request_username'),
         permission: 'user.requestUsername',

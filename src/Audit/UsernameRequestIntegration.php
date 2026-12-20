@@ -35,6 +35,7 @@ class UsernameRequestIntegration
         'user.username_requested',
         'user.username_request_approved',
         'user.username_request_rejected',
+        'user.username_history_cleared',
     ];
 
     protected ?string $oldNickname = null;
@@ -54,6 +55,10 @@ class UsernameRequestIntegration
     {
         $this->oldNickname = $user->getOriginal('nickname');
         $this->oldUsername = $user->getOriginal('username');
+
+        if ($user->wasChanged('username_history') && $user->username_history === null) {
+            AuditLogger::log('user.username_history_cleared', ['user_id' => $user->id]);
+        }
     }
 
     public function requestSaved(UsernameRequest $request): void

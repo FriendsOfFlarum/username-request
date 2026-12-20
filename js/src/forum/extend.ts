@@ -17,7 +17,8 @@ export default [
   new Extend.Model(User) //
     .hasOne<UsernameRequest>('lastNicknameRequest')
     .hasOne<UsernameRequest>('lastUsernameRequest')
-    .attribute<UsernameRequest[] | null>('usernameHistory'),
+    .attribute<Record<string, number>[] | null | undefined>('usernameHistory')
+    .attribute<boolean | undefined>('canClearUsernameHistory'),
 
   new Extend.Model(Forum) //
     .attribute<boolean>('canRequestUsername')
