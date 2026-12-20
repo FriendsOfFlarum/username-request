@@ -45,9 +45,20 @@ return [
         ->fields(fn () => [
             \Flarum\Api\Schema\Arr::make('usernameHistory')
                 ->get(fn (User $user) => $user->username_history ? json_decode($user->username_history) : null),
+            \Flarum\Api\Schema\Relationship\ToOne::make('lastUsernameRequest')
+                ->type('username-requests')
+                ->includable()
+                ->withoutLinkage()
+                ->visible(fn (User $user, \Flarum\Api\Context $context) => $context->getActor()->id === $user->id),
+            \Flarum\Api\Schema\Relationship\ToOne::make('lastNicknameRequest')
+                ->type('username-requests')
+                ->includable()
+                ->withoutLinkage()
+                ->visible(fn (User $user, \Flarum\Api\Context $context) => $context->getActor()->id === $user->id),
         ]),
 
     (new Extend\ApiResource(ForumResource::class))
+        ->endpoint(\Flarum\Api\Endpoint\Show::class, fn (\Flarum\Api\Endpoint\Show $endpoint) => $endpoint->addDefaultInclude(['actor.lastUsernameRequest', 'actor.lastNicknameRequest']))
         ->fields(fn () => [
             \Flarum\Api\Schema\Boolean::make('canRequestUsername')
                 ->get(fn ($model, \Flarum\Api\Context $context) => $context->getActor()->hasPermission('user.requestUsername')),

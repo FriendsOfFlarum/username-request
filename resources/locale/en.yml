@@ -32,6 +32,7 @@ fof-username-request:
         confirmation_message: Your nickname change request has been submitted and is pending approval.
         dismiss_button: => core.ref.okay
         deleted: Nickname request deleted.
+        unchanged_message: That is already your nickname. Enter a new one to request a change.
 
     username_modals:
       action:
@@ -60,6 +61,7 @@ fof-username-request:
         confirmation_message: Your username change request has been submitted and is pending approval.
         dismiss_button: => core.ref.okay
         deleted: Username request deleted.
+        unchanged_message: That is already your username. Enter a new one to request a change.
 
     # Pending Requests Dropdown and List
     pending_requests:

@@ -2,7 +2,7 @@ import 'flarum/forum/ForumApplication';
 import 'flarum/common/models/User';
 
 import RequestsListState from '../forum/states/RequestsListState';
-import type UsernameRequest from '../forum/models/UsernameRequest';
+import type UsernameRequest from '../common/models/UsernameRequest';
 
 declare module 'flarum/forum/ForumApplication' {
   export default interface ForumApplication {

@@ -1,7 +1,12 @@
 import Extend from 'flarum/common/extenders';
 import app from 'flarum/admin/app';
+import UsernameRequest from '../common/models/UsernameRequest';
 
 export default [
+  // The forum payload includes the session user's requests, and the admin frontend boots from it too.
+  new Extend.Store() //
+    .add('username-requests', UsernameRequest),
+
   new Extend.Admin() //
     .permission(
       () => ({

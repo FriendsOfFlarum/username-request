@@ -3,7 +3,8 @@ import app from 'flarum/forum/app';
 import Modal, { IInternalModalAttrs } from 'flarum/common/components/Modal';
 import Button from 'flarum/common/components/Button';
 import Stream from 'flarum/common/utils/Stream';
-import type UsernameRequest from '../models/UsernameRequest';
+import type UsernameRequest from '../../common/models/UsernameRequest';
+import checkForApproval from '../extenders/checkForApproval';
 
 import type User from 'flarum/common/models/User';
 import type Mithril from 'mithril';
@@ -50,7 +51,7 @@ export default class ResultsModal<CustomAttrs extends ResultsModalAttrs = Result
                 <h2>{app.translator.trans(`${this.translationPrefix}.approved`)}</h2>,
                 <h3>
                   {app.translator.trans(`${this.translationPrefix}.new_name`, {
-                    name: this.user.displayName(),
+                    name: this.request.forNickname() ? this.user.displayName() : this.user.username(),
                   })}
                 </h3>,
               ]
@@ -77,5 +78,8 @@ export default class ResultsModal<CustomAttrs extends ResultsModalAttrs = Result
   onremove() {
     (this.user as User as any)[this.userRequestAttr] = Stream();
     this.request.delete();
+
+    // Both requests may have been decided; show the other result next.
+    checkForApproval();
   }
 }

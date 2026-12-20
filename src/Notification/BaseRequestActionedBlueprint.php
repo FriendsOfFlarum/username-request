@@ -24,7 +24,8 @@ class BaseRequestActionedBlueprint
 
     public function getRequestedUsername(): string
     {
-        return $this->usernameRequest->requested_username;
+        // A nickname request for the user's own username is stored as null: it resets the nickname to the username.
+        return $this->usernameRequest->requested_username ?? $this->usernameRequest->user->username;
     }
 
     /**
