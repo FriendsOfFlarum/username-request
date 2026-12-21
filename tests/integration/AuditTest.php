@@ -226,4 +226,23 @@ class AuditTest extends TestCase
         ], $log->payload);
         $this->assertEquals('127.0.0.1', $log->ip_address);
     }
+
+    #[Test]
+    public function clearHistory()
+    {
+        $this->app();
+        User::query()->where('id', 3)->update(['username_history' => '[{"olduser3":1700000000}]']);
+
+        $response = $this->send($this->request('PATCH', '/api/users/3', [
+            'authenticatedAs' => 1,
+            'json'            => ['data' => ['type' => 'users', 'id' => '3', 'attributes' => ['usernameHistory' => null]]],
+        ]));
+
+        $this->assertEquals(200, $response->getStatusCode(), $response->getBody()->getContents());
+
+        $log = AuditLog::query()->where('action', 'user.username_history_cleared')->first();
+        $this->assertNotNull($log);
+        $this->assertEquals(1, $log->actor_id);
+        $this->assertEquals(['user_id' => 3], $log->payload);
+    }
 }

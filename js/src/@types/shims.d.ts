@@ -14,6 +14,9 @@ declare module 'flarum/common/models/User' {
   export default interface User {
     lastNicknameRequest(): UsernameRequest | null;
     lastUsernameRequest(): UsernameRequest | null;
-    usernameHistory(): UsernameRequest[] | null;
+    // Each entry maps an old username to when it was replaced (Unix time); absent when the actor may not view it.
+    usernameHistory(): Record<string, number>[] | null | undefined;
+    // Only sent when the user is fetched on their own.
+    canClearUsernameHistory(): boolean | undefined;
   }
 }
