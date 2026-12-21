@@ -3,6 +3,8 @@ export default class ProfileConfigurePane extends UserPage<import("flarum/forum/
     oninit(vnode: any): void;
     loading: boolean | undefined;
     content(): JSX.Element;
+    clearHistory(): void;
+    clearing: boolean | undefined;
     show(user: any): void;
     calculateTime(time: any): number;
 }
