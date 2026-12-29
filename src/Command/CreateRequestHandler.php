@@ -48,10 +48,10 @@ class CreateRequestHandler
     {
         $actor = $command->actor;
 
-        $actor->assertCan('user.requestUsername');
-
         $username = Arr::get($command->data, 'attributes.username');
-        $forNickname = Arr::get($command->data, 'attributes.forNickname', false);
+        $forNickname = (bool) Arr::get($command->data, 'attributes.forNickname', false);
+
+        $actor->assertCan($forNickname ? 'user.requestNickname' : 'user.requestUsername');
 
         $attr = $forNickname ? 'nickname' : 'username';
 
@@ -67,25 +67,27 @@ class CreateRequestHandler
             $this->validator->assertValid([$attr => $username]);
         }
 
-        UsernameRequest::unguard();
-
-        $usernameRequest = UsernameRequest::firstOrNew([
-            'user_id'      => $actor->id,
-            'for_nickname' => $forNickname,
-        ]);
-
+        $usernameRequest = new UsernameRequest();
         $usernameRequest->user_id = $actor->id;
         $usernameRequest->requested_username = $username;
         $usernameRequest->for_nickname = $forNickname;
         $usernameRequest->status = 'Sent';
-        $usernameRequest->reason = null;
         $usernameRequest->created_at = Carbon::now();
 
-        // The account may have been anonymized since the actor was loaded.
         $usernameRequest->getConnection()->transaction(function () use ($actor, $usernameRequest) {
+            // The account may have been anonymized since the actor was loaded.
             if (User::query()->lockForUpdate()->findOrFail($actor->id)->getAttribute('anonymized')) {
                 throw new PermissionDeniedException();
             }
+
+            // A new request replaces the previous one under a new ID, so that a decision always applies to the name the
+            // moderator was shown. Deleted by key: a DELETE by user_id could deadlock two members' first requests.
+            UsernameRequest::query()
+                ->where('user_id', $actor->id)
+                ->where('for_nickname', $usernameRequest->for_nickname)
+                ->get()
+                ->each
+                ->delete();
 
             $usernameRequest->save();
         });

@@ -51,8 +51,12 @@ return [
         ->attribute('usernameHistory', function (Serializer\UserSerializer $serializer, User $user) {
             return $user->username_history ? json_decode($user->username_history) : null;
         })
-        ->hasOne('lastNicknameRequest', RequestSerializer::class)
-        ->hasOne('lastUsernameRequest', RequestSerializer::class),
+        ->relationship('lastNicknameRequest', function (Serializer\UserSerializer $serializer, User $user) {
+            return $serializer->getActor()->id === $user->id ? $serializer->hasOne($user, RequestSerializer::class, 'lastNicknameRequest') : null;
+        })
+        ->relationship('lastUsernameRequest', function (Serializer\UserSerializer $serializer, User $user) {
+            return $serializer->getActor()->id === $user->id ? $serializer->hasOne($user, RequestSerializer::class, 'lastUsernameRequest') : null;
+        }),
 
     (new Extend\ApiSerializer(Serializer\ForumSerializer::class))
         ->attribute('canRequestUsername', function (Serializer\ForumSerializer $serializer) {
