@@ -19,8 +19,8 @@ use Flarum\Api\Schema;
 use Flarum\Api\Sort\SortColumn;
 use Flarum\Foundation\ValidationException;
 use Flarum\Notification\NotificationSyncer;
-use Flarum\User\Event\Renamed;
 use Flarum\User\Exception\NotAuthenticatedException;
+use Flarum\User\Exception\PermissionDeniedException;
 use Flarum\User\User;
 use Flarum\User\UserRepository;
 use Flarum\User\UserValidator;
@@ -220,7 +220,24 @@ class UsernameRequestResource extends AbstractDatabaseResource
     }
 
     /**
-     * The account may be anonymized, or the request decided, after the endpoint loaded it. The user is locked before
+     * The account may have been anonymized since the actor was loaded.
+     *
+     * @param UsernameRequest $model
+     * @param FlarumContext   $context
+     */
+    public function create(object $model, Context $context): object
+    {
+        return $model->getConnection()->transaction(function () use ($model, $context) {
+            if (User::query()->lockForUpdate()->findOrFail($model->user_id)->getAttribute('anonymized')) {
+                throw new PermissionDeniedException();
+            }
+
+            return parent::create($model, $context);
+        });
+    }
+
+    /**
+     * The account may be anonymized, or the request changed, after the endpoint loaded it. The user is locked before
      * the request, as flarum/gdpr's erasure does, so the two can't deadlock.
      *
      * @param UsernameRequest $model
@@ -228,34 +245,29 @@ class UsernameRequestResource extends AbstractDatabaseResource
      */
     public function update(object $model, Context $context): object
     {
-        $renamed = $model->getConnection()->transaction(function () use ($model, $context) {
+        $user = $model->getConnection()->transaction(function () use ($model, $context) {
             $user = User::query()->lockForUpdate()->find($model->user_id);
             $current = UsernameRequest::query()->lockForUpdate()->find($model->id);
 
-            if (!$user || $current?->status !== 'Sent') {
+            if (!$user || $current?->status !== 'Sent' || $current->requested_username !== $model->getOriginal('requested_username')) {
                 throw new ResourceNotFoundException($this->type(), (string) $model->id);
             }
 
-            $renamed = $model->status === 'Approved' ? $this->applyName($user, $model, $context) : null;
+            if ($model->status === 'Approved') {
+                $this->applyName($user, $model);
+            }
 
-            $this->saveModel($model, $context);
+            parent::update($model, $context);
 
-            return $renamed;
+            return $user;
         });
 
-        if ($renamed) {
-            $this->events->dispatch($renamed);
-        }
+        $this->dispatchEventsFor($user, $context->getActor());
 
         return $model;
     }
 
-    /**
-     * @param FlarumContext $context
-     *
-     * @return Renamed|null The event to dispatch once the change is committed.
-     */
-    protected function applyName(User $user, UsernameRequest $request, Context $context): ?Renamed
+    protected function applyName(User $user, UsernameRequest $request): void
     {
         if ($user->getAttribute('anonymized')) {
             throw new ValidationException([
@@ -271,20 +283,17 @@ class UsernameRequestResource extends AbstractDatabaseResource
             $this->validator->assertValid([$attr => $request->requested_username]);
         }
 
-        $oldUsername = $user->username;
-
-        if ($attr === 'username') {
+        if ($request->for_nickname) {
+            $user->setAttribute('nickname', $request->requested_username);
+        } else {
             $usernameHistory = json_decode($user->username_history ?? '[]', true) ?: [];
 
-            array_push($usernameHistory, [$oldUsername => time()]);
+            array_push($usernameHistory, [$user->username => time()]);
             $user->username_history = json_encode($usernameHistory);
+            $user->rename((string) $request->requested_username);
         }
 
-        /** @phpstan-ignore-next-line */
-        $user->$attr = $request->requested_username;
         $user->save();
-
-        return $attr === 'username' ? new Renamed($user, $oldUsername, $context->getActor()) : null;
     }
 
     /**

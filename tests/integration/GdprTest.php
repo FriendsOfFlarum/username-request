@@ -12,7 +12,6 @@
 namespace FoF\UserRequest\Tests\integration;
 
 use Carbon\Carbon;
-use Flarum\Extend;
 use Flarum\Gdpr\DataProcessor;
 use Flarum\Gdpr\Models\ErasureRequest;
 use Flarum\Gdpr\Testing\InteractsWithGdpr;
@@ -37,12 +36,6 @@ class GdprTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-
-        $this->extend(
-            (new Extend\Csrf())
-                ->exemptRoute('username-requests.update')
-                ->exemptRoute('user-erasure-requests.update')
-        );
 
         $this->extension('flarum-gdpr');
         $this->extensionDeps();
@@ -101,7 +94,6 @@ class GdprTest extends TestCase
     #[Test]
     public function anonymizing_removes_every_request_of_that_account_only(): void
     {
-        $this->app();
         $this->anonymize();
 
         $this->assertSame([3], UsernameRequest::query()->pluck('id')->all());
@@ -110,7 +102,6 @@ class GdprTest extends TestCase
     #[Test]
     public function anonymizing_clears_previous_usernames_of_that_account_only(): void
     {
-        $this->app();
         $this->anonymize();
 
         $this->assertNull(User::findOrFail(2)->username_history);
@@ -120,7 +111,6 @@ class GdprTest extends TestCase
     #[Test]
     public function anonymizing_clears_previous_usernames_on_forums_upgraded_from_1x(): void
     {
-        $this->app();
         $schema = $this->database()->getSchemaBuilder();
 
         if ($this->database()->getDriverName() === 'sqlite') {
@@ -148,6 +138,7 @@ class GdprTest extends TestCase
                 $schema->table('users', fn (Blueprint $table) => $table->binary('username_history')->nullable()->change());
             }
 
+            $this->database()->table('users')->where('username_history', '')->update(['username_history' => null]);
             $this->database()->table('username_requests')->delete();
             $this->database()->table('gdpr_erasure')->delete();
             $this->database()->table('users')->whereIn('id', [2, 3])->delete();
@@ -169,7 +160,6 @@ class GdprTest extends TestCase
     #[Test]
     public function names_left_on_accounts_anonymized_earlier_are_cleaned_up(): void
     {
-        $this->app();
         $this->database()->table('users')->where('id', 2)->update(['anonymized' => true]);
 
         $this->runMigration('2026_12_29_000001_clear_name_data_of_anonymized_users');
@@ -182,7 +172,6 @@ class GdprTest extends TestCase
     #[Test]
     public function erasing_removes_every_request_of_that_account_only(): void
     {
-        $this->app();
         $this->gdprDataType(UsernameRequests::class, 2)->delete();
 
         $this->assertSame([3], UsernameRequest::query()->pluck('id')->all());
@@ -191,7 +180,6 @@ class GdprTest extends TestCase
     #[Test]
     public function export_holds_the_members_own_requests(): void
     {
-        $this->app();
         $export = $this->gdprDataType(UsernameRequests::class, 2)->export();
 
         $this->assertSame(['username-requests.json'], array_keys($export));
@@ -207,8 +195,6 @@ class GdprTest extends TestCase
     #[Test]
     public function export_is_empty_without_requests(): void
     {
-        $this->app();
-
         $this->assertNull($this->gdprDataType(UsernameRequests::class, 1)->export());
     }
 
@@ -246,7 +232,6 @@ class GdprTest extends TestCase
     #[DataProvider('requests')]
     public function a_request_left_on_an_anonymized_account_cannot_be_approved(int $id): void
     {
-        $this->app();
         $this->database()->table('username_requests')->where('id', $id)->update(['status' => 'Sent']);
         $this->database()->table('users')->where('id', 2)->update(['anonymized' => true]);
 
@@ -265,7 +250,6 @@ class GdprTest extends TestCase
     #[Test]
     public function a_request_left_on_an_anonymized_account_can_be_rejected(): void
     {
-        $this->app();
         $this->database()->table('users')->where('id', 2)->update(['anonymized' => true]);
 
         $response = $this->decide(1, 'Rejected');
@@ -295,15 +279,50 @@ class GdprTest extends TestCase
         return ['approve' => ['Approved'], 'reject' => ['Rejected']];
     }
 
+    /**
+     * @param array<string, string> $change
+     */
     #[Test]
-    public function an_approval_is_refused_when_the_request_is_decided_meanwhile(): void
+    #[DataProvider('changes')]
+    public function an_approval_is_refused_when_the_request_changes_meanwhile(array $change): void
     {
-        $this->whileDeciding(fn () => $this->database()->table('username_requests')->where('id', 1)->update(['status' => 'Rejected']));
+        $this->whileDeciding(fn () => $this->database()->table('username_requests')->where('id', 1)->update($change));
 
         $response = $this->decide(1, 'Approved');
 
         $this->assertSame(404, $response->getStatusCode(), (string) $response->getBody());
         $this->assertSame('normal', User::findOrFail(2)->username);
-        $this->assertSame('Rejected', UsernameRequest::findOrFail(1)->status);
+        $this->assertNotSame('Approved', UsernameRequest::findOrFail(1)->status);
+    }
+
+    /**
+     * @return array<string, array{array<string, string>}>
+     */
+    public static function changes(): array
+    {
+        return ['decided' => [['status' => 'Rejected']], 'another name' => [['requested_username' => 'Unseen']]];
+    }
+
+    #[Test]
+    public function a_request_submitted_while_the_account_is_anonymized_is_refused(): void
+    {
+        $this->database()->table('username_requests')->where('user_id', 2)->delete();
+        $ran = false;
+
+        // The first lookup of the member is their authentication, before the request is saved.
+        User::retrieved(function (User $user) use (&$ran) {
+            if (!$ran && $user->id === 2) {
+                $ran = true;
+                $this->database()->table('users')->where('id', 2)->update(['anonymized' => true]);
+            }
+        });
+
+        $response = $this->send($this->request('POST', '/api/username-requests', [
+            'authenticatedAs' => 2,
+            'json'            => ['data' => ['type' => 'username-requests', 'attributes' => ['requestedUsername' => 'NewName', 'forNickname' => false]], 'meta' => ['password' => 'too-obscure']],
+        ]));
+
+        $this->assertSame(403, $response->getStatusCode(), (string) $response->getBody());
+        $this->assertSame([3], UsernameRequest::query()->pluck('id')->all());
     }
 }
