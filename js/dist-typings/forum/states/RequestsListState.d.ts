@@ -7,9 +7,18 @@ export default class RequestsListState {
      * @type {Boolean}
      */
     loading: boolean;
+    generation: number;
     /**
-     * Load the pending requests into app.cache.username_requests, once: a load in
-     * flight or already finished is not started again.
+     * Load the pending requests into app.cache.username_requests, unless they are
+     * loaded or loading already.
      */
     load(): void;
+    /**
+     * Load them again after a change. Does nothing for members who never loaded
+     * them: only moderators may.
+     *
+     * @return {Promise<void>} Rejects when the list couldn't be loaded; the old one is kept.
+     */
+    refresh(): Promise<void>;
+    fetch(): Promise<void>;
 }

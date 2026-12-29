@@ -12,6 +12,10 @@ export default class RequestModal extends FormModal<import("flarum/common/compon
     deleteRequest(e: any): void;
     deleteLoading: boolean | undefined;
     successAlert: number | undefined;
+    /**
+     * The member's current request, if it isn't the one this modal has.
+     */
+    fetchReplacement(): Promise<any>;
     onsubmit(e: any): void;
     submitLoading: boolean | undefined;
     onerror(error: any): void;
