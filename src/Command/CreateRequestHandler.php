@@ -49,7 +49,7 @@ class CreateRequestHandler
         $actor = $command->actor;
 
         $username = Arr::get($command->data, 'attributes.username');
-        $forNickname = (bool) Arr::get($command->data, 'attributes.forNickname', false);
+        $forNickname = filter_var(Arr::get($command->data, 'attributes.forNickname', false), FILTER_VALIDATE_BOOLEAN);
 
         $actor->assertCan($forNickname ? 'user.requestNickname' : 'user.requestUsername');
 
@@ -82,8 +82,7 @@ class CreateRequestHandler
 
             // A new request replaces the previous one under a new ID, so that a decision always applies to the name the
             // moderator was shown. Deleted by key: a DELETE by user_id could deadlock two members' first requests.
-            UsernameRequest::query()
-                ->where('user_id', $actor->id)
+            $actor->nameChangeRequests()
                 ->where('for_nickname', $usernameRequest->for_nickname)
                 ->get()
                 ->each

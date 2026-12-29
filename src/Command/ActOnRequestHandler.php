@@ -77,11 +77,12 @@ class ActOnRequestHandler
         $user = null;
         $oldUsername = null;
 
-        // The account may be anonymized, or the request changed, while this runs, so check and save under a lock.
+        // The account may be anonymized, or the request decided or changed, while this runs, so check and save under a lock.
         $usernameRequest->getConnection()->transaction(function () use ($data, &$usernameRequest, &$user, &$oldUsername) {
             $user = User::query()->lockForUpdate()->findOrFail($usernameRequest->user_id);
             $usernameRequest = UsernameRequest::query()
-                ->where($usernameRequest->only(['status', 'requested_username', 'for_nickname']))
+                ->where($usernameRequest->only(['requested_username', 'for_nickname']))
+                ->where('status', 'Sent')
                 ->lockForUpdate()
                 ->findOrFail($usernameRequest->id);
 

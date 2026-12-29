@@ -84,6 +84,22 @@ class UsernameRequestTest extends TestCase
     }
 
     /**
+     * @test
+     */
+    public function a_user_list_includes_only_the_viewers_own_requests(): void
+    {
+        $this->app();
+        $this->database()->table('username_requests')->insert(['id' => 3, 'user_id' => 1, 'requested_username' => 'Boss', 'status' => 'Sent', 'for_nickname' => false, 'created_at' => Carbon::now()]);
+
+        $body = json_decode((string) $this->send($this->request('GET', '/api/users', ['authenticatedAs' => 2]))->getBody(), true);
+
+        $requests = array_filter($body['included'], function (array $resource) {
+            return $resource['type'] === 'username-requests';
+        });
+        $this->assertEqualsCanonicalizing(['1', '2'], array_column($requests, 'id'));
+    }
+
+    /**
      * @return array<string, array{string, bool, int}>
      */
     public static function permissions(): array
@@ -114,12 +130,27 @@ class UsernameRequestTest extends TestCase
     /**
      * @test
      */
-    public function members_can_delete_their_nickname_request_without_the_username_permission(): void
+    public function the_request_type_is_read_as_a_boolean(): void
     {
-        $this->onlyAllowMembersTo('user.requestNickname');
+        $this->onlyAllowMembersTo('user.requestUsername', 'user.requestNickname');
 
-        $this->assertSame(204, $this->send($this->request('DELETE', '/api/username-requests/2', ['authenticatedAs' => 2]))->getStatusCode());
-        $this->assertSame([1], UsernameRequest::query()->pluck('id')->all());
+        $this->assertSame(201, $this->submit('NewName', 'false')->getStatusCode());
+
+        $this->assertSame('Wanted Nick', UsernameRequest::findOrFail(2)->requested_username);
+        $this->assertFalse((bool) UsernameRequest::query()->where('requested_username', 'NewName')->firstOrFail()->for_nickname);
+    }
+
+    /**
+     * @test
+     */
+    public function members_can_delete_their_requests_without_permission_to_make_new_ones(): void
+    {
+        $this->onlyAllowMembersTo();
+
+        foreach ([1, 2] as $id) {
+            $this->assertSame(204, $this->send($this->request('DELETE', "/api/username-requests/$id", ['authenticatedAs' => 2]))->getStatusCode());
+        }
+        $this->assertSame(0, UsernameRequest::query()->count());
     }
 
     /**
@@ -151,14 +182,47 @@ class UsernameRequestTest extends TestCase
         $this->assertSame('Swapped', User::findOrFail(2)->username);
     }
 
-    private function onlyAllowMembersTo(string $permission): void
+    /**
+     * @test
+     */
+    public function a_request_can_only_be_decided_once(): void
+    {
+        $this->app();
+
+        $this->assertSame(404, $this->approve(1)->getStatusCode());
+
+        $this->assertSame('normal', User::findOrFail(2)->username);
+        $this->assertSame('Rejected', UsernameRequest::findOrFail(1)->status);
+    }
+
+    /**
+     * @test
+     */
+    public function approving_a_nickname_reset_succeeds(): void
+    {
+        $this->app();
+        // Requesting your own username as nickname is stored as null.
+        $this->database()->table('username_requests')->where('id', 2)->update(['requested_username' => null]);
+        $this->database()->table('users')->where('id', 2)->update(['nickname' => 'Old Nick']);
+
+        $this->assertSame(200, $this->approve(2)->getStatusCode());
+
+        $this->assertNull(User::findOrFail(2)->nickname);
+    }
+
+    private function onlyAllowMembersTo(string ...$permissions): void
     {
         $this->app();
         $this->database()->table('group_permission')->whereIn('permission', ['user.requestUsername', 'user.requestNickname'])->delete();
-        $this->database()->table('group_permission')->insert(['group_id' => Group::MEMBER_ID, 'permission' => $permission]);
+        foreach ($permissions as $permission) {
+            $this->database()->table('group_permission')->insert(['group_id' => Group::MEMBER_ID, 'permission' => $permission]);
+        }
     }
 
-    private function submit(string $name, bool $forNickname): ResponseInterface
+    /**
+     * @param bool|string $forNickname
+     */
+    private function submit(string $name, $forNickname): ResponseInterface
     {
         return $this->send($this->request('POST', '/api/username-requests', [
             'authenticatedAs' => 2,

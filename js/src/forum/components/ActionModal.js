@@ -98,16 +98,18 @@ export default class ActionModal extends Modal {
       })
       .then(() => {
         this.successAlert = app.alerts.show({ type: 'success' }, app.translator.trans(`${this.translationPrefix}.success`));
-      });
 
-    app.cache.username_requests.some((request, i) => {
-      if (request.id() == this.request.id()) {
-        app.cache.username_requests.splice(i, 1);
-      }
-    });
+        app.cache.username_requests = app.cache.username_requests.filter((request) => request.id() !== this.request.id());
+      })
+      .catch((error) => {
+        if (error.status !== 404) return;
 
-    m.redraw();
-
-    this.hide();
+        // The request was withdrawn, replaced or decided meanwhile. Reloading the list dismisses core's own error alert.
+        app.usernameRequests
+          .refresh()
+          .then(() => app.alerts.show({ type: 'error' }, app.translator.trans('fof-username-request.forum.pending_requests.outdated_message')))
+          .catch(() => {});
+      })
+      .then(() => this.hide());
   }
 }
