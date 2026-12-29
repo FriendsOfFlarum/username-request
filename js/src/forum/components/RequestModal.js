@@ -115,13 +115,18 @@ export default class RequestModal extends FormModal {
 
     this.deleteLoading = true;
 
-    this.lastRequest.delete();
-
-    this.successAlert = app.alerts.show({ type: 'success' }, app.translator.trans(`${this.translationPrefix}.deleted`));
-
-    app.session.user[this.userRequestAttr] = Stream();
-
-    this.hide();
+    this.lastRequest
+      .delete()
+      .then(() => {
+        this.successAlert = app.alerts.show({ type: 'success' }, app.translator.trans(`${this.translationPrefix}.deleted`));
+        app.session.user[this.userRequestAttr] = Stream();
+        this.hide();
+      })
+      .catch(() => {})
+      .then(() => {
+        this.deleteLoading = false;
+        m.redraw();
+      });
   }
 
   onsubmit(e) {
@@ -151,6 +156,7 @@ export default class RequestModal extends FormModal {
       )
       .then((request) => {
         app.session.user[this.userRequestAttr] = Stream(request);
+        app.usernameRequests.refresh();
         this.success = true;
         this.alertAttrs = null;
       })

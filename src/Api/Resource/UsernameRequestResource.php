@@ -188,7 +188,7 @@ class UsernameRequestResource extends AbstractDatabaseResource
             }
         }
 
-        $model = new UsernameRequest();
+        $model = parent::newModel($context);
         $model->user_id = $actor->id;
         $model->for_nickname = $this->isNicknameRequest($context);
         $model->status = 'Sent';
@@ -223,9 +223,12 @@ class UsernameRequestResource extends AbstractDatabaseResource
                 throw new PermissionDeniedException();
             }
 
+            // Deleted by key: a DELETE by user_id locks the gap around it, so two members' first requests could deadlock.
             UsernameRequest::query()
                 ->where('user_id', $model->user_id)
                 ->where('for_nickname', $model->for_nickname)
+                ->get()
+                ->each
                 ->delete();
 
             return parent::create($model, $context);

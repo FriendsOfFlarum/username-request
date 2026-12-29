@@ -730,6 +730,18 @@ class UsernameRequestApiTest extends TestCase
     }
 
     #[Test]
+    public function a_new_request_after_a_rejection_starts_over(): void
+    {
+        $this->app();
+        $this->pendingRequest(['status' => 'Rejected', 'reason' => 'Too rude']);
+
+        $this->assertResponseStatus($this->send($this->createRequest(2, 'Better', false, 'too-obscure')), 201);
+
+        $request = UsernameRequest::query()->sole();
+        $this->assertSame(['Better', 'Sent', null], [$request->requested_username, $request->status, $request->reason]);
+    }
+
+    #[Test]
     public function a_refused_new_request_keeps_the_pending_one(): void
     {
         $this->app();
@@ -741,17 +753,17 @@ class UsernameRequestApiTest extends TestCase
     }
 
     /**
-     * @param array<string, int|bool> $attributes
+     * @param array<string, int|string|bool> $attributes
      */
     private function pendingRequest(array $attributes = []): UsernameRequest
     {
-        return UsernameRequest::unguarded(fn () => UsernameRequest::query()->create($attributes + [
+        return UsernameRequest::query()->forceCreate($attributes + [
             'user_id'            => 2,
             'requested_username' => 'Requested',
             'status'             => 'Sent',
             'for_nickname'       => false,
             'created_at'         => Carbon::now(),
-        ]));
+        ]);
     }
 
     private function decide(int $actorId, int $requestId, string $status): \Psr\Http\Message\ServerRequestInterface

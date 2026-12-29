@@ -13,6 +13,16 @@ export default class RequestsListState {
   }
 
   /**
+   * Fetch the pending requests again, if they were loaded.
+   */
+  refresh() {
+    if (!app.cache.username_requests) return;
+
+    app.cache.username_requests = null;
+    this.load();
+  }
+
+  /**
    * Load the pending requests into app.cache.username_requests, once: a load in
    * flight or already finished is not started again.
    */

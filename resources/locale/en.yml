@@ -71,6 +71,7 @@ fof-username-request:
       group_label: Requests
       nickname_item_text: "{name} requested a nickname change"
       nickname_exerpt: "Requested nickname: {requestedName}"
+      outdated_message: This request was changed, withdrawn or already decided, so your decision wasn't saved. The list has been updated.
       tooltip: => fof-username-request.ref.name_change_requests
       title: => fof-username-request.ref.name_change_requests
       username_item_text: "{name} requested a username change"
