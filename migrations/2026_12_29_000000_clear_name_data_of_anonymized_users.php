@@ -22,6 +22,11 @@ return [
         $db->table('username_requests')
             ->whereIn('user_id', $db->table('users')->select('id')->where('anonymized', true))
             ->delete();
+
+        // The column can't hold null on Flarum 1.
+        $db->table('users')
+            ->where('anonymized', true)
+            ->update(['username_history' => '']);
     },
     'down' => function (Builder $schema) {
     },

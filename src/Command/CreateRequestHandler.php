@@ -12,6 +12,8 @@
 namespace FoF\UserRequest\Command;
 
 use Carbon\Carbon;
+use Flarum\User\Exception\PermissionDeniedException;
+use Flarum\User\User;
 use Flarum\User\UserValidator;
 use FoF\UserRequest\UsernameRequest;
 use Illuminate\Support\Arr;
@@ -79,7 +81,14 @@ class CreateRequestHandler
         $usernameRequest->reason = null;
         $usernameRequest->created_at = Carbon::now();
 
-        $usernameRequest->save();
+        // The account may have been anonymized since the actor was loaded.
+        $usernameRequest->getConnection()->transaction(function () use ($actor, $usernameRequest) {
+            if (User::query()->lockForUpdate()->findOrFail($actor->id)->getAttribute('anonymized')) {
+                throw new PermissionDeniedException();
+            }
+
+            $usernameRequest->save();
+        });
 
         return $usernameRequest;
     }

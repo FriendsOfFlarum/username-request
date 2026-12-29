@@ -13,9 +13,6 @@ namespace FoF\UserRequest\Data;
 use Flarum\Gdpr\Data\Type;
 use FoF\UserRequest\UsernameRequest;
 
-/**
- * A member's username and nickname requests, for flarum/gdpr.
- */
 class UsernameRequests extends Type
 {
     public static function piiFields(): array
@@ -26,8 +23,7 @@ class UsernameRequests extends Type
 
     public function export(): ?array
     {
-        $requests = UsernameRequest::query()
-            ->where('user_id', $this->user->id)
+        $requests = $this->user->nameChangeRequests()
             ->orderBy('id')
             ->get()
             ->map(fn (UsernameRequest $request) => [
@@ -56,6 +52,6 @@ class UsernameRequests extends Type
 
     public function delete(): void
     {
-        UsernameRequest::query()->where('user_id', $this->user->id)->delete();
+        $this->user->nameChangeRequests()->delete();
     }
 }

@@ -15,7 +15,6 @@ use Flarum\Foundation\ValidationException;
 use Flarum\Notification\NotificationSyncer;
 use Flarum\User\Event\Renamed;
 use Flarum\User\User;
-use Flarum\User\UserRepository;
 use Flarum\User\UserValidator;
 use FoF\UserRequest\Notification\RequestApprovedBlueprint;
 use FoF\UserRequest\Notification\RequestRejectedBlueprint;
@@ -32,11 +31,6 @@ class ActOnRequestHandler
     protected $validator;
 
     /**
-     * @var UserRepository
-     */
-    protected $users;
-
-    /**
      * @var NotificationSyncer
      */
     protected $notificatons;
@@ -51,15 +45,9 @@ class ActOnRequestHandler
      */
     protected $translator;
 
-    /**
-     * CreateRequestHandler constructor.
-     *
-     * @param UserValidator $validator
-     */
-    public function __construct(UserValidator $validator, UserRepository $users, NotificationSyncer $notifications, Dispatcher $events, TranslatorInterface $translator)
+    public function __construct(UserValidator $validator, NotificationSyncer $notifications, Dispatcher $events, TranslatorInterface $translator)
     {
         $this->validator = $validator;
-        $this->users = $users;
         $this->notificatons = $notifications;
         $this->events = $events;
         $this->translator = $translator;
@@ -79,19 +67,19 @@ class ActOnRequestHandler
         $data = $command->data;
 
         $usernameRequest = UsernameRequest::findOrFail($command->requestId);
-        $user = $this->users->findOrFail($usernameRequest->user_id);
 
-        if (isset($data['attributes']['delete']) && $actor->id === $user->id) {
+        if (isset($data['attributes']['delete']) && $actor->id === $usernameRequest->user_id) {
             return $usernameRequest->delete();
         }
 
         $actor->assertCan('user.viewUsernameRequests');
 
+        $user = null;
         $oldUsername = null;
 
         // The account may have been anonymized since the moderator opened the request, so check and save under a lock.
         $usernameRequest->getConnection()->transaction(function () use ($data, &$usernameRequest, &$user, &$oldUsername) {
-            $user = User::query()->lockForUpdate()->findOrFail($user->id);
+            $user = User::query()->lockForUpdate()->findOrFail($usernameRequest->user_id);
             $usernameRequest = UsernameRequest::query()->lockForUpdate()->findOrFail($usernameRequest->id);
 
             $usernameRequest->status = $data['attributes']['action'];
@@ -119,7 +107,8 @@ class ActOnRequestHandler
     }
 
     /**
-     * @throws \Illuminate\Validation\ValidationException
+     * @throws ValidationException                        if the account is anonymized
+     * @throws \Illuminate\Validation\ValidationException if the name is no longer valid
      *
      * @return string|null The old username, if it was changed.
      */
@@ -127,7 +116,7 @@ class ActOnRequestHandler
     {
         if ($user->getAttribute('anonymized')) {
             throw new ValidationException([
-                'status' => $this->translator->trans('fof-username-request.api.account_anonymized'),
+                'action' => $this->translator->trans('fof-username-request.api.account_anonymized'),
             ]);
         }
 

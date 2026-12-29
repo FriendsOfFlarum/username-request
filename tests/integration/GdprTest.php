@@ -12,7 +12,6 @@
 namespace FoF\UserRequest\Tests\integration;
 
 use Carbon\Carbon;
-use Flarum\Extend;
 use Flarum\Gdpr\Contracts\DataType;
 use Flarum\Gdpr\DataProcessor;
 use Flarum\Gdpr\Models\ErasureRequest;
@@ -33,12 +32,6 @@ class GdprTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-
-        $this->extend(
-            (new Extend\Csrf())
-                ->exemptRoute('username.request.act')
-                ->exemptRoute('gdpr.erasure.process')
-        );
 
         $this->extension('flarum-gdpr');
         $this->extensionDeps();
@@ -122,22 +115,19 @@ class GdprTest extends TestCase
         $this->assertSame(self::HISTORY, User::findOrFail(3)->username_history);
     }
 
-    private function runMigration(string $name): void
-    {
-        (require __DIR__."/../../migrations/$name.php")['up']($this->database()->getSchemaBuilder());
-    }
-
     /**
      * @test
      */
-    public function requests_left_on_accounts_anonymized_earlier_are_cleaned_up(): void
+    public function names_left_on_accounts_anonymized_earlier_are_cleaned_up(): void
     {
         $this->app();
         $this->database()->table('users')->where('id', 2)->update(['anonymized' => true]);
 
-        $this->runMigration('2026_12_29_000000_delete_requests_of_anonymized_users');
+        (require __DIR__.'/../../migrations/2026_12_29_000000_clear_name_data_of_anonymized_users.php')['up']($this->database()->getSchemaBuilder());
 
         $this->assertSame([3], UsernameRequest::query()->pluck('id')->all());
+        $this->assertEmpty(User::findOrFail(2)->username_history);
+        $this->assertSame(self::HISTORY, User::findOrFail(3)->username_history);
     }
 
     /**
@@ -228,6 +218,7 @@ class GdprTest extends TestCase
 
         $this->assertSame(422, $response->getStatusCode(), (string) $response->getBody());
         $this->assertStringContainsString('fof-username-request.api.account_anonymized', (string) $response->getBody());
+        $this->assertSame('/data/attributes/action', json_decode((string) $response->getBody(), true)['errors'][0]['source']['pointer']);
 
         $user = User::findOrFail(2);
         $this->assertSame('normal', $user->username);
@@ -289,5 +280,62 @@ class GdprTest extends TestCase
         }
 
         $this->assertNull(User::findOrFail(2)->getAttribute('nickname'));
+    }
+
+    /**
+     * @test
+     */
+    public function a_request_submitted_while_the_account_is_anonymized_is_refused(): void
+    {
+        $this->app();
+        $this->database()->table('username_requests')->where('user_id', 2)->delete();
+        $ran = false;
+
+        // The first lookup of the member is their authentication, before the request is saved.
+        User::retrieved(function (User $user) use (&$ran) {
+            if (!$ran && $user->id === 2) {
+                $ran = true;
+                $this->database()->table('users')->where('id', 2)->update(['anonymized' => true]);
+            }
+        });
+
+        $response = $this->send($this->request('POST', '/api/username-requests', [
+            'authenticatedAs' => 2,
+            'json'            => ['data' => ['attributes' => ['username' => 'NewName', 'forNickname' => false]], 'meta' => ['password' => 'too-obscure']],
+        ]));
+
+        $this->assertSame(403, $response->getStatusCode(), (string) $response->getBody());
+        $this->assertSame([3], UsernameRequest::query()->pluck('id')->all());
+    }
+
+    /**
+     * @test
+     */
+    public function approving_a_username_renames_the_member_and_extends_their_history(): void
+    {
+        $this->app();
+
+        $this->assertSame(200, $this->decide(1, 'Approved')->getStatusCode());
+
+        $user = User::findOrFail(2);
+        $this->assertSame('RealName', $user->username);
+        $this->assertSame(['OldRealName', 'normal'], array_map('key', json_decode($user->username_history, true)));
+        $this->assertSame('Approved', UsernameRequest::findOrFail(1)->status);
+    }
+
+    /**
+     * @test
+     */
+    public function approving_a_nickname_keeps_the_username_and_history(): void
+    {
+        $this->app();
+        $this->database()->table('username_requests')->where('id', 2)->update(['status' => 'Sent']);
+
+        $this->assertSame(200, $this->decide(2, 'Approved')->getStatusCode());
+
+        $user = User::findOrFail(2);
+        $this->assertSame('normal', $user->username);
+        $this->assertSame('Real Nick', $user->getAttribute('nickname'));
+        $this->assertSame(self::HISTORY, $user->username_history);
     }
 }
