@@ -44,6 +44,7 @@
                 "color": "#fff"
             },
             "optional-dependencies": [
+                "flarum/gdpr",
                 "flarum/nicknames"
             ]
         },
@@ -59,6 +60,7 @@
     },
     "require-dev": {
         "flarum/audit": "^2.1.0",
+        "flarum/gdpr": "^2.1.0",
         "flarum/nicknames": "^2.1.0",
         "flarum/phpstan": "^2.1.0",
         "flarum/testing": "^2.1.0"

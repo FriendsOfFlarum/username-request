@@ -17,9 +17,10 @@ use Flarum\Api\Endpoint;
 use Flarum\Api\Resource\AbstractDatabaseResource;
 use Flarum\Api\Schema;
 use Flarum\Api\Sort\SortColumn;
+use Flarum\Foundation\ValidationException;
 use Flarum\Notification\NotificationSyncer;
-use Flarum\User\Event\Renamed;
 use Flarum\User\Exception\NotAuthenticatedException;
+use Flarum\User\Exception\PermissionDeniedException;
 use Flarum\User\User;
 use Flarum\User\UserRepository;
 use Flarum\User\UserValidator;
@@ -29,7 +30,9 @@ use FoF\UserRequest\UsernameRequest;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Str;
+use Symfony\Contracts\Translation\TranslatorInterface;
 use Tobyz\JsonApiServer\Context;
+use Tobyz\JsonApiServer\Exception\ResourceNotFoundException;
 
 class UsernameRequestResource extends AbstractDatabaseResource
 {
@@ -37,7 +40,8 @@ class UsernameRequestResource extends AbstractDatabaseResource
         protected UserValidator $validator,
         protected UserRepository $users,
         protected NotificationSyncer $notifications,
-        protected Dispatcher $events
+        protected Dispatcher $events,
+        protected TranslatorInterface $translator
     ) {
     }
 
@@ -216,44 +220,84 @@ class UsernameRequestResource extends AbstractDatabaseResource
     }
 
     /**
-     * @param FlarumContext $context
+     * The account may have been anonymized since the actor was loaded.
+     *
+     * @param UsernameRequest $model
+     * @param FlarumContext   $context
      */
-    public function updating(object $model, Context $context): ?object
+    public function create(object $model, Context $context): object
     {
-        /** @var UsernameRequest $model */
-        $actor = $context->getActor();
-        $user = $this->users->findOrFail($model->user_id);
-
-        if ($model->status === 'Approved') {
-            $attr = $model->for_nickname ? 'nickname' : 'username';
-
-            // Allow for simply changing the case of a username, ie `user1` to `User1`
-            // The UserValidator will respond by saying `this username has already been taken`, so we bypass if the username is the same
-            if (Str::lower($user->username) !== Str::lower((string) $model->requested_username)) {
-                $this->validator->assertValid([$attr => $model->requested_username]);
+        return $model->getConnection()->transaction(function () use ($model, $context) {
+            if (User::query()->lockForUpdate()->findOrFail($model->user_id)->getAttribute('anonymized')) {
+                throw new PermissionDeniedException();
             }
 
-            $oldUsername = null;
+            return parent::create($model, $context);
+        });
+    }
 
-            if ($attr === 'username') {
-                $usernameHistory = json_decode($user->username_history ?? '[]', true) ?: [];
+    /**
+     * The account may be anonymized, or the request changed, after the endpoint loaded it. The user is locked before
+     * the request, as flarum/gdpr's erasure does, so the two can't deadlock.
+     *
+     * @param UsernameRequest $model
+     * @param FlarumContext   $context
+     */
+    public function update(object $model, Context $context): object
+    {
+        $user = $model->getConnection()->transaction(function () use ($model, $context) {
+            $user = User::query()->lockForUpdate()->find($model->user_id);
+            $current = UsernameRequest::query()->lockForUpdate()->find($model->id);
 
-                array_push($usernameHistory, [$user->username => time()]);
-                $user->username_history = json_encode($usernameHistory);
-
-                $oldUsername = $user->username;
+            if (!$user
+                || $current?->status !== 'Sent'
+                || $current->requested_username !== $model->getOriginal('requested_username')
+                || (bool) $current->for_nickname !== (bool) $model->getOriginal('for_nickname')
+            ) {
+                throw new ResourceNotFoundException($this->type(), (string) $model->id);
             }
 
-            /** @phpstan-ignore-next-line */
-            $user->$attr = $model->requested_username;
-            $user->save();
-
-            if ($oldUsername) {
-                $this->events->dispatch(new Renamed($user, $oldUsername, $actor));
+            if ($model->status === 'Approved') {
+                $this->applyName($user, $model);
             }
-        }
+
+            parent::update($model, $context);
+
+            return $user;
+        });
+
+        $this->dispatchEventsFor($user, $context->getActor());
 
         return $model;
+    }
+
+    protected function applyName(User $user, UsernameRequest $request): void
+    {
+        if ($user->getAttribute('anonymized')) {
+            throw new ValidationException([
+                'status' => $this->translator->trans('fof-username-request.api.account_anonymized'),
+            ]);
+        }
+
+        $attr = $request->for_nickname ? 'nickname' : 'username';
+
+        // Allow for simply changing the case of a username, ie `user1` to `User1`
+        // The UserValidator will respond by saying `this username has already been taken`, so we bypass if the username is the same
+        if (Str::lower($user->username) !== Str::lower((string) $request->requested_username)) {
+            $this->validator->assertValid([$attr => $request->requested_username]);
+        }
+
+        if ($request->for_nickname) {
+            $user->setAttribute('nickname', $request->requested_username);
+        } else {
+            $usernameHistory = json_decode($user->username_history ?? '[]', true) ?: [];
+
+            array_push($usernameHistory, [$user->username => time()]);
+            $user->username_history = json_encode($usernameHistory);
+            $user->rename((string) $request->requested_username);
+        }
+
+        $user->save();
     }
 
     /**
