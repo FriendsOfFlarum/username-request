@@ -631,7 +631,7 @@ class UsernameRequestApiTest extends TestCase
 
         $response = $this->send($this->decide(1, 10, 'Approved'));
 
-        $this->assertResponseStatus($response, 403);
+        $this->assertResponseStatus($response, 404);
         $this->assertSame('admin', User::find(1)->username);
     }
 
@@ -850,6 +850,22 @@ class UsernameRequestApiTest extends TestCase
     }
 
     #[Test]
+    public function moderation_queue_loads_every_requesters_groups_at_once(): void
+    {
+        $this->app();
+        foreach (range(10, 15) as $id) {
+            User::query()->forceCreate(['id' => $id, 'username' => "requester$id", 'email' => "requester$id@machine.local", 'password' => '', 'joined_at' => Carbon::now()]);
+            $this->pendingRequest(['user_id' => $id]);
+        }
+
+        // The test case fails on a query repeated for every record.
+        $response = $this->send($this->request('GET', '/api/username-requests', ['authenticatedAs' => 1]));
+
+        $this->assertResponseStatus($response, 200);
+        $this->assertCount(6, json_decode((string) $response->getBody(), true)['data']);
+    }
+
+    #[Test]
     public function other_users_requests_are_not_exposed(): void
     {
         $this->prepareDatabase([
@@ -921,7 +937,7 @@ class UsernameRequestApiTest extends TestCase
         $this->assertResponseStatus($forum, 200);
         $this->assertSame('10', $this->includedResource($forum, 'users', '3')['relationships']['lastUsernameRequest']['data']['id'] ?? null);
 
-        $this->assertResponseStatus($this->send($this->decide(3, 10, 'Rejected')), 403);
+        $this->assertResponseStatus($this->send($this->decide(3, 10, 'Rejected')), 404);
         $this->assertResponseStatus($this->send($this->request('DELETE', '/api/username-requests/10', ['authenticatedAs' => 3])), 204);
     }
 

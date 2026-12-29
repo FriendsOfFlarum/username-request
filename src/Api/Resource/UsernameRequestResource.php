@@ -90,14 +90,14 @@ class UsernameRequestResource extends AbstractDatabaseResource
                 ->paginate(20, 50)
                 ->defaultInclude(['user'])
                 ->defaultSort('-createdAt')
-                ->eagerLoad(['user']),
+                ->eagerLoad(['user.groups']),
             Endpoint\Create::make()
                 ->authenticated()
                 ->can(fn (FlarumContext $context) => $this->isNicknameRequest($context) ? 'user.requestNickname' : 'user.requestUsername')
                 ->defaultInclude(['user']),
             Endpoint\Update::make()
                 ->authenticated()
-                ->visible(fn (UsernameRequest $request, FlarumContext $context) => $request->status === 'Sent' && $context->getActor()->can('user.viewUsernameRequests')),
+                ->visible(fn (UsernameRequest $request, FlarumContext $context) => $context->getActor()->can('user.viewUsernameRequests')),
             Endpoint\Delete::make()
                 ->authenticated()
                 ->visible(

@@ -112,8 +112,10 @@ export default class ActionModal extends FormModal {
         if (error.status !== 404) return;
 
         // The request was withdrawn, replaced or decided meanwhile. Reloading the list dismisses core's own error alert.
-        app.usernameRequests.refresh();
-        app.alerts.show({ type: 'error' }, app.translator.trans('fof-username-request.forum.pending_requests.outdated_message'));
+        app.usernameRequests
+          .refresh()
+          .then(() => app.alerts.show({ type: 'error' }, app.translator.trans('fof-username-request.forum.pending_requests.outdated_message')))
+          .catch(() => {});
       })
       .then(() => this.hide());
   }
