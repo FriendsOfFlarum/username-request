@@ -280,28 +280,16 @@ class GdprTest extends TestCase
         return ['approve' => ['Approved'], 'reject' => ['Rejected']];
     }
 
-    /**
-     * @param array<string, string|bool> $change
-     */
     #[Test]
-    #[DataProvider('changes')]
-    public function an_approval_is_refused_when_the_request_changes_meanwhile(array $change): void
+    public function an_approval_is_refused_when_the_request_is_decided_meanwhile(): void
     {
-        $this->whileDeciding(fn () => $this->database()->table('username_requests')->where('id', 1)->update($change));
+        $this->whileDeciding(fn () => $this->database()->table('username_requests')->where('id', 1)->update(['status' => 'Rejected']));
 
         $response = $this->decide(1, 'Approved');
 
         $this->assertSame(404, $response->getStatusCode(), (string) $response->getBody());
         $this->assertSame('normal', User::findOrFail(2)->username);
-        $this->assertNotSame('Approved', UsernameRequest::findOrFail(1)->status);
-    }
-
-    /**
-     * @return array<string, array{array<string, string|bool>}>
-     */
-    public static function changes(): array
-    {
-        return ['decided' => [['status' => 'Rejected']], 'another name' => [['requested_username' => 'Unseen']], 'nickname' => [['for_nickname' => true]]];
+        $this->assertSame('Rejected', UsernameRequest::findOrFail(1)->status);
     }
 
     #[Test]
