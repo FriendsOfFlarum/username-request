@@ -8,6 +8,8 @@ A [Flarum](http://flarum.org) extension. Allows users to request new usernames w
 
 In order for permissions to be honored correctly when using `flarum/nicknames`, be sure to set `Edit Own Nickname` to `admin` in that extension, and use the permissions provided by this extension instead.
 
+With `flarum/gdpr` enabled, requests are included in data exports, and requests and previous usernames are removed when an account is anonymized.
+
 ### Installation
 
 Install with composer:
