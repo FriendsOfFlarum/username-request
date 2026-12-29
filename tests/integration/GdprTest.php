@@ -149,9 +149,9 @@ class GdprTest extends TestCase
         $this->app();
         $export = $this->gdprDataType(UsernameRequests::class, 2)->export();
 
-        $this->assertSame(['username-requests.json'], array_keys($export));
+        $this->assertSame(['fof-username-request/requests.json'], array_keys($export));
 
-        $requests = json_decode($export['username-requests.json'], true);
+        $requests = json_decode($export['fof-username-request/requests.json'], true);
 
         $this->assertSame(['RealName', 'Real Nick'], array_column($requests, 'requested_username'));
         $this->assertSame([false, true], array_column($requests, 'for_nickname'));
@@ -265,6 +265,30 @@ class GdprTest extends TestCase
     }
 
     /**
+     * @return array<string, array{array<string, string|bool>}>
+     */
+    public static function changes(): array
+    {
+        return ['name' => [['requested_username' => 'Unseen']], 'nickname' => [['for_nickname' => true]], 'decided' => [['status' => 'Rejected']]];
+    }
+
+    /**
+     * @test
+     *
+     * @dataProvider changes
+     */
+    public function an_approval_is_refused_when_the_request_changes_meanwhile(array $change): void
+    {
+        $this->whileDeciding(fn () => $this->database()->table('username_requests')->where('id', 1)->update($change));
+
+        $response = $this->decide(1, 'Approved');
+
+        $this->assertSame(404, $response->getStatusCode(), (string) $response->getBody());
+        $this->assertSame('normal', User::findOrFail(2)->username);
+        $this->assertNull(User::findOrFail(2)->getAttribute('nickname'));
+    }
+
+    /**
      * GDPR 1.x loads the account without locking it, so a name approved after that is missing from its copy.
      *
      * @test
@@ -280,6 +304,24 @@ class GdprTest extends TestCase
         }
 
         $this->assertNull(User::findOrFail(2)->getAttribute('nickname'));
+    }
+
+    /**
+     * GDPR 1.x only marks the account as anonymized at the end of an erasure, which isn't a transaction.
+     *
+     * @test
+     */
+    public function a_request_submitted_before_the_erasure_finishes_is_refused(): void
+    {
+        $this->gdprDataType(UsernameRequests::class, 2)->anonymize();
+
+        $response = $this->send($this->request('POST', '/api/username-requests', [
+            'authenticatedAs' => 2,
+            'json'            => ['data' => ['attributes' => ['username' => 'NewName', 'forNickname' => false]], 'meta' => ['password' => 'too-obscure']],
+        ]));
+
+        $this->assertSame(403, $response->getStatusCode(), (string) $response->getBody());
+        $this->assertSame([3], UsernameRequest::query()->pluck('id')->all());
     }
 
     /**

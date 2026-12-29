@@ -68,7 +68,7 @@ class ActOnRequestHandler
 
         $usernameRequest = UsernameRequest::findOrFail($command->requestId);
 
-        if (isset($data['attributes']['delete']) && $actor->id === $usernameRequest->user_id) {
+        if (isset($data['attributes']['delete']) && $actor->id === (int) $usernameRequest->user_id) {
             return $usernameRequest->delete();
         }
 
@@ -77,10 +77,13 @@ class ActOnRequestHandler
         $user = null;
         $oldUsername = null;
 
-        // The account may have been anonymized since the moderator opened the request, so check and save under a lock.
+        // The account may be anonymized, or the request changed, while this runs, so check and save under a lock.
         $usernameRequest->getConnection()->transaction(function () use ($data, &$usernameRequest, &$user, &$oldUsername) {
             $user = User::query()->lockForUpdate()->findOrFail($usernameRequest->user_id);
-            $usernameRequest = UsernameRequest::query()->lockForUpdate()->findOrFail($usernameRequest->id);
+            $usernameRequest = UsernameRequest::query()
+                ->where($usernameRequest->only(['status', 'requested_username', 'for_nickname']))
+                ->lockForUpdate()
+                ->findOrFail($usernameRequest->id);
 
             $usernameRequest->status = $data['attributes']['action'];
 
@@ -110,7 +113,7 @@ class ActOnRequestHandler
      * @throws ValidationException                        if the account is anonymized
      * @throws \Illuminate\Validation\ValidationException if the name is no longer valid
      *
-     * @return string|null The old username, if it was changed.
+     * @return string|null The old username, or null for a nickname.
      */
     protected function applyName(User $user, UsernameRequest $usernameRequest): ?string
     {

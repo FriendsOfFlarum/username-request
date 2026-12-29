@@ -38,15 +38,15 @@ class UsernameRequests extends Type
             return null;
         }
 
-        return ['username-requests.json' => $this->encodeForExport($requests->all())];
+        return ['fof-username-request/requests.json' => $this->encodeForExport($requests->all())];
     }
 
     public function anonymize(): void
     {
+        // GDPR 1.x erases without a lock or transaction, and marks the account as anonymized last. Marking it first makes
+        // new requests and approvals fail from here on; refreshing picks up a name approved just before.
+        $this->user->newQuery()->whereKey($this->user->id)->update(['anonymized' => true]);
         $this->delete();
-
-        // The erasure loaded the user without a lock. With the requests gone no more can be approved, so pick up any
-        // name approved in the meantime: the user data type only clears the values it knows of.
         $this->user->refresh();
     }
 
