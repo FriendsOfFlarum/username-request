@@ -90,14 +90,14 @@ class UsernameRequestResource extends AbstractDatabaseResource
                 ->paginate(20, 50)
                 ->defaultInclude(['user'])
                 ->defaultSort('-createdAt')
-                ->eagerLoad(['user']),
+                ->eagerLoad(['user.groups']),
             Endpoint\Create::make()
                 ->authenticated()
                 ->can(fn (FlarumContext $context) => $this->isNicknameRequest($context) ? 'user.requestNickname' : 'user.requestUsername')
                 ->defaultInclude(['user']),
             Endpoint\Update::make()
                 ->authenticated()
-                ->visible(fn (UsernameRequest $request, FlarumContext $context) => $request->status === 'Sent' && $context->getActor()->can('user.viewUsernameRequests')),
+                ->visible(fn (UsernameRequest $request, FlarumContext $context) => $context->getActor()->can('user.viewUsernameRequests')),
             Endpoint\Delete::make()
                 ->authenticated()
                 ->visible(
@@ -113,7 +113,7 @@ class UsernameRequestResource extends AbstractDatabaseResource
             Schema\Str::make('requestedUsername')
                 ->property('requested_username')
                 ->requiredOnCreate()
-                ->writable()
+                ->writableOnCreate()
                 ->set(function (UsernameRequest $usernameRequest, ?string $username, FlarumContext $context) {
                     $actor = $context->getActor();
                     $forNickname = $this->isNicknameRequest($context);
@@ -146,7 +146,7 @@ class UsernameRequestResource extends AbstractDatabaseResource
 
             Schema\Boolean::make('forNickname')
                 ->property('for_nickname')
-                ->writable(fn () => true)
+                ->writableOnCreate()
                 ->set(function (UsernameRequest $usernameRequest, bool $forNickname, FlarumContext $context) {
                     $usernameRequest->for_nickname = $forNickname;
                 }),
@@ -170,17 +170,13 @@ class UsernameRequestResource extends AbstractDatabaseResource
     }
 
     /**
-     * Return existing or new model for this user+type so setValues runs on the correct model.
-     * The Create endpoint calls newModel before setValues - we must return our firstOrNew
-     * model here, not in creating(), otherwise the populated model would be discarded.
-     *
      * @param FlarumContext $context
      */
     public function newModel(Context $context): object
     {
         $actor = $context->getActor();
 
-        // Password check and firstOrNew only for Create; Index/Update/Delete use newModel() for query building
+        // Password check and defaults only for Create; Index/Update/Delete use newModel() for query building
         if (!$context->creating(self::class)) {
             return parent::newModel($context);
         }
@@ -192,17 +188,10 @@ class UsernameRequestResource extends AbstractDatabaseResource
             }
         }
 
-        $forNickname = $this->isNicknameRequest($context);
-
-        // Find or create username request for this user and type
-        $model = UsernameRequest::firstOrNew([
-            'user_id'      => $actor->id,
-            'for_nickname' => $forNickname,
-        ]);
-
+        $model = parent::newModel($context);
         $model->user_id = $actor->id;
+        $model->for_nickname = $this->isNicknameRequest($context);
         $model->status = 'Sent';
-        $model->reason = null;
         $model->created_at = Carbon::now();
 
         return $model;
@@ -220,7 +209,8 @@ class UsernameRequestResource extends AbstractDatabaseResource
     }
 
     /**
-     * The account may have been anonymized since the actor was loaded.
+     * A new request replaces the member's previous one of the same type under a new ID, so that a decision always
+     * applies to the name the moderator was shown.
      *
      * @param UsernameRequest $model
      * @param FlarumContext   $context
@@ -228,17 +218,26 @@ class UsernameRequestResource extends AbstractDatabaseResource
     public function create(object $model, Context $context): object
     {
         return $model->getConnection()->transaction(function () use ($model, $context) {
+            // The account may have been anonymized since the actor was loaded.
             if (User::query()->lockForUpdate()->findOrFail($model->user_id)->getAttribute('anonymized')) {
                 throw new PermissionDeniedException();
             }
+
+            // Deleted by key: a DELETE by user_id locks the gap around it, so two members' first requests could deadlock.
+            UsernameRequest::query()
+                ->where('user_id', $model->user_id)
+                ->where('for_nickname', $model->for_nickname)
+                ->get()
+                ->each
+                ->delete();
 
             return parent::create($model, $context);
         });
     }
 
     /**
-     * The account may be anonymized, or the request changed, after the endpoint loaded it. The user is locked before
-     * the request, as flarum/gdpr's erasure does, so the two can't deadlock.
+     * The account may be anonymized, or the request decided or replaced, after the endpoint loaded it. The user is
+     * locked before the request, as flarum/gdpr's erasure does, so the two can't deadlock.
      *
      * @param UsernameRequest $model
      * @param FlarumContext   $context
@@ -249,11 +248,7 @@ class UsernameRequestResource extends AbstractDatabaseResource
             $user = User::query()->lockForUpdate()->find($model->user_id);
             $current = UsernameRequest::query()->lockForUpdate()->find($model->id);
 
-            if (!$user
-                || $current?->status !== 'Sent'
-                || $current->requested_username !== $model->getOriginal('requested_username')
-                || (bool) $current->for_nickname !== (bool) $model->getOriginal('for_nickname')
-            ) {
+            if (!$user || $current?->status !== 'Sent') {
                 throw new ResourceNotFoundException($this->type(), (string) $model->id);
             }
 

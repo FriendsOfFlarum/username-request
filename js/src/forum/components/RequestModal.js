@@ -87,6 +87,7 @@ export default class RequestModal extends FormModal {
                 className: 'Button Button--primary Button--block',
                 type: 'submit',
                 loading: this.submitLoading,
+                disabled: this.deleteLoading,
               },
               app.translator.trans(`${this.translationPrefix}.submit_button`)
             )}
@@ -98,6 +99,7 @@ export default class RequestModal extends FormModal {
                   className: 'Button Button--primary Button--block',
                   onclick: this.deleteRequest.bind(this),
                   loading: this.deleteLoading,
+                  disabled: this.submitLoading,
                 },
                 app.translator.trans(`${this.translationPrefix}.delete_button`)
               )}
@@ -113,19 +115,58 @@ export default class RequestModal extends FormModal {
   deleteRequest(e) {
     e.preventDefault();
 
+    if (this.deleteLoading || this.submitLoading) return;
+
     this.deleteLoading = true;
 
-    this.lastRequest.delete();
+    this.lastRequest
+      .delete()
+      .catch((error) => {
+        if (error.status !== 404) throw error;
 
-    this.successAlert = app.alerts.show({ type: 'success' }, app.translator.trans(`${this.translationPrefix}.deleted`));
+        // It was deleted or replaced in another tab.
+        return this.fetchReplacement();
+      })
+      .then((replacement) => {
+        this.lastRequest = replacement;
+        app.session.user[this.userRequestAttr] = Stream(replacement);
 
-    app.session.user[this.userRequestAttr] = Stream();
+        if (replacement) {
+          this.username(replacement.requestedUsername());
+          return;
+        }
 
-    this.hide();
+        this.successAlert = app.alerts.show({ type: 'success' }, app.translator.trans(`${this.translationPrefix}.deleted`));
+        app.usernameRequests.refresh().catch(() => {});
+        this.hide();
+      })
+      .catch(() => {})
+      .then(() => {
+        this.deleteLoading = false;
+        m.redraw();
+      });
+  }
+
+  /**
+   * The member's current request, if it isn't the one this modal has.
+   */
+  fetchReplacement() {
+    const user = app.session.user;
+
+    return app.store.find('users', user.id(), { include: this.userRequestAttr }).then(() => {
+      // Uncovers the model's own relationship, which a request made on this page hides.
+      delete user[this.userRequestAttr];
+
+      const current = user[this.userRequestAttr]();
+
+      return current && current.id() !== this.lastRequest.id() ? current : undefined;
+    });
   }
 
   onsubmit(e) {
     e.preventDefault();
+
+    if (this.deleteLoading || this.submitLoading) return;
 
     this.alertAttrs = null;
 
@@ -151,6 +192,7 @@ export default class RequestModal extends FormModal {
       )
       .then((request) => {
         app.session.user[this.userRequestAttr] = Stream(request);
+        app.usernameRequests.refresh().catch(() => {});
         this.success = true;
         this.alertAttrs = null;
       })

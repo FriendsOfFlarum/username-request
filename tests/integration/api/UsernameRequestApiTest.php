@@ -19,6 +19,7 @@ use Flarum\Testing\integration\TestCase;
 use Flarum\User\User;
 use FoF\UserRequest\Tests\integration\ExtensionDepsTrait;
 use FoF\UserRequest\UsernameRequest;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 
 class UsernameRequestApiTest extends TestCase
@@ -496,7 +497,7 @@ class UsernameRequestApiTest extends TestCase
     }
 
     #[Test]
-    public function create_updates_existing_request_for_same_user_and_type(): void
+    public function create_replaces_existing_request_for_same_user_and_type(): void
     {
         $this->app();
         $request = new UsernameRequest();
@@ -630,7 +631,7 @@ class UsernameRequestApiTest extends TestCase
 
         $response = $this->send($this->decide(1, 10, 'Approved'));
 
-        $this->assertResponseStatus($response, 403);
+        $this->assertResponseStatus($response, 404);
         $this->assertSame('admin', User::find(1)->username);
     }
 
@@ -666,6 +667,103 @@ class UsernameRequestApiTest extends TestCase
 
         $this->assertResponseStatus($response, 200);
         $this->assertNull(User::find(4)->nickname);
+    }
+
+    /**
+     * @return array<string, array{array<string, string|bool>}>
+     */
+    public static function requestedNames(): array
+    {
+        return ['name' => [['requestedUsername' => 'Forged']], 'type' => [['forNickname' => true]]];
+    }
+
+    /**
+     * @param array<string, string|bool> $attributes
+     */
+    #[Test]
+    #[DataProvider('requestedNames')]
+    public function moderator_cannot_change_what_was_requested(array $attributes): void
+    {
+        $this->app();
+        $request = $this->pendingRequest();
+
+        $response = $this->send($this->request('PATCH', '/api/username-requests/'.$request->id, [
+            'authenticatedAs' => 1,
+            'json'            => ['data' => ['type' => 'username-requests', 'id' => (string) $request->id, 'attributes' => $attributes + ['status' => 'Approved']]],
+        ]));
+
+        $this->assertResponseStatus($response, 403);
+        $this->assertSame('normal', User::findOrFail(2)->username);
+        $this->assertSame(['Requested', 'Sent'], [$request->refresh()->requested_username, $request->status]);
+    }
+
+    #[Test]
+    public function approving_a_request_that_was_replaced_does_not_apply_the_new_name(): void
+    {
+        $this->app();
+        $seenByModerator = $this->pendingRequest()->id;
+
+        $response = $this->send($this->createRequest(2, 'Swapped', false, 'too-obscure'));
+        $this->assertResponseStatus($response, 201);
+        $replacement = (int) json_decode((string) $response->getBody(), true)['data']['id'];
+
+        $this->assertResponseStatus($this->send($this->decide(1, $seenByModerator, 'Approved')), 404);
+        $this->assertSame('normal', User::findOrFail(2)->username);
+
+        $this->assertResponseStatus($this->send($this->decide(1, $replacement, 'Approved')), 200);
+        $this->assertSame('Swapped', User::findOrFail(2)->username);
+    }
+
+    #[Test]
+    public function a_new_request_leaves_the_members_other_type_and_other_members_alone(): void
+    {
+        $this->app();
+        $nickname = $this->pendingRequest(['for_nickname' => true])->id;
+        $other = $this->pendingRequest(['user_id' => 3])->id;
+        $this->pendingRequest();
+
+        $response = $this->send($this->createRequest(2, 'Swapped', false, 'too-obscure'));
+        $this->assertResponseStatus($response, 201);
+
+        $new = (int) json_decode((string) $response->getBody(), true)['data']['id'];
+        $this->assertSame([$nickname, $other, $new], UsernameRequest::query()->orderBy('id')->pluck('id')->all());
+    }
+
+    #[Test]
+    public function a_new_request_after_a_rejection_starts_over(): void
+    {
+        $this->app();
+        $this->pendingRequest(['status' => 'Rejected', 'reason' => 'Too rude']);
+
+        $this->assertResponseStatus($this->send($this->createRequest(2, 'Better', false, 'too-obscure')), 201);
+
+        $request = UsernameRequest::query()->sole();
+        $this->assertSame(['Better', 'Sent', null], [$request->requested_username, $request->status, $request->reason]);
+    }
+
+    #[Test]
+    public function a_refused_new_request_keeps_the_pending_one(): void
+    {
+        $this->app();
+        $id = $this->pendingRequest()->id;
+
+        $this->assertResponseStatus($this->send($this->createRequest(2, 'a b', false, 'too-obscure')), 422);
+
+        $this->assertSame('Requested', UsernameRequest::findOrFail($id)->requested_username);
+    }
+
+    /**
+     * @param array<string, int|string|bool> $attributes
+     */
+    private function pendingRequest(array $attributes = []): UsernameRequest
+    {
+        return UsernameRequest::query()->forceCreate($attributes + [
+            'user_id'            => 2,
+            'requested_username' => 'Requested',
+            'status'             => 'Sent',
+            'for_nickname'       => false,
+            'created_at'         => Carbon::now(),
+        ]);
     }
 
     private function decide(int $actorId, int $requestId, string $status): \Psr\Http\Message\ServerRequestInterface
@@ -752,6 +850,22 @@ class UsernameRequestApiTest extends TestCase
     }
 
     #[Test]
+    public function moderation_queue_loads_every_requesters_groups_at_once(): void
+    {
+        $this->app();
+        foreach (range(10, 15) as $id) {
+            User::query()->forceCreate(['id' => $id, 'username' => "requester$id", 'email' => "requester$id@machine.local", 'password' => '', 'joined_at' => Carbon::now()]);
+            $this->pendingRequest(['user_id' => $id]);
+        }
+
+        // The test case fails on a query repeated for every record.
+        $response = $this->send($this->request('GET', '/api/username-requests', ['authenticatedAs' => 1]));
+
+        $this->assertResponseStatus($response, 200);
+        $this->assertCount(6, json_decode((string) $response->getBody(), true)['data']);
+    }
+
+    #[Test]
     public function other_users_requests_are_not_exposed(): void
     {
         $this->prepareDatabase([
@@ -823,7 +937,7 @@ class UsernameRequestApiTest extends TestCase
         $this->assertResponseStatus($forum, 200);
         $this->assertSame('10', $this->includedResource($forum, 'users', '3')['relationships']['lastUsernameRequest']['data']['id'] ?? null);
 
-        $this->assertResponseStatus($this->send($this->decide(3, 10, 'Rejected')), 403);
+        $this->assertResponseStatus($this->send($this->decide(3, 10, 'Rejected')), 404);
         $this->assertResponseStatus($this->send($this->request('DELETE', '/api/username-requests/10', ['authenticatedAs' => 3])), 204);
     }
 
