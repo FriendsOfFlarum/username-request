@@ -16,17 +16,13 @@ class DeleteRequestHandler
     /**
      * @param DeleteRequest $command
      *
-     * @throws \Flarum\User\Exception\PermissionDeniedException
+     * @throws \Illuminate\Database\Eloquent\ModelNotFoundException
      *
      * @return mixed
      */
     public function handle(DeleteRequest $command)
     {
-        $actor = $command->actor;
-
-        $actor->assertCan('user.requestUsername');
-
-        $usernameRequest = $actor->nameChangeRequests()->where('id', $command->requestId)->first();
+        $usernameRequest = $command->actor->nameChangeRequests()->findOrFail($command->requestId);
 
         $usernameRequest->delete();
 

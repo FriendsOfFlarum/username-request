@@ -11,25 +11,52 @@ export default class RequestsListState {
      */
     this.loading = false;
 
+    this.generation = 0;
+
     this.cache = [];
   }
 
+  /**
+   * Load the pending requests into app.cache.username_requests, unless they are
+   * loaded or loading already.
+   */
   load() {
-    if (app.cache.username_requests) {
-      return;
-    }
+    if (this.loading || app.cache.username_requests) return;
+
+    // The cache stays unset, so a later load() (e.g. the requests page) retries.
+    this.fetch().catch(() => {});
+  }
+
+  /**
+   * Load them again after a change. Does nothing for members who never loaded
+   * them: only moderators may.
+   *
+   * @return {Promise<void>} Rejects when the list couldn't be loaded; the old one is kept.
+   */
+  refresh() {
+    if (!this.loading && !app.cache.username_requests) return Promise.resolve();
+
+    return this.fetch();
+  }
+
+  fetch() {
+    // A response to an earlier request may be out of date by the time it arrives.
+    const generation = ++this.generation;
 
     this.loading = true;
     m.redraw();
 
-    app.store
+    return app.store
       .find('username-requests')
       .then((requests) => {
+        if (generation !== this.generation) return;
+
         delete requests.payload;
         app.cache.username_requests = requests.sort((a, b) => a.createdAt() - b.createdAt());
       })
-      .catch(() => {})
-      .then(() => {
+      .finally(() => {
+        if (generation !== this.generation) return;
+
         this.loading = false;
         m.redraw();
       });
