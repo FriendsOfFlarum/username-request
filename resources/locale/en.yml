@@ -94,6 +94,9 @@ fof-username-request:
     username_change_request: Username Change Request
     username_change_requests: Username Change Requests
 
+  api:
+    account_anonymized: This account has been anonymized, so its name can't be changed.
+
   email:
     body:
       noReasonProvided: 'No reason provided.'
@@ -130,3 +133,12 @@ core:
       types:
         usernameRequestApproved: Approvals of your username change requests
         usernameRequestRejected: Rejections of your username change requests
+
+# Shown by the (optional) flarum/gdpr when describing what it does with a member's requests.
+flarum-gdpr:
+  lib:
+    data:
+      usernamerequests:
+        export_description: Your username and nickname change requests, with the decision and its reason.
+        anonymize_description: Your username and nickname requests are deleted, including those already decided.
+        delete_description: => flarum-gdpr.lib.data.usernamerequests.anonymize_description

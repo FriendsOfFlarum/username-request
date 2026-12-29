@@ -97,5 +97,10 @@ return [
             (new \Flarum\Audit\Extend\Audit())
                 ->group('fof-username-request')
                 ->using(new UsernameRequestIntegration()),
+        ])
+        ->whenExtensionEnabled('flarum-gdpr', fn () => [
+            (new \Flarum\Gdpr\Extend\UserData())
+                ->addType(Data\UsernameRequests::class)
+                ->addPiiKeysForSerialization('username_history'),
         ]),
 ];
