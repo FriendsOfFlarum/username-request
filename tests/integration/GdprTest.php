@@ -141,6 +141,7 @@ class GdprTest extends TestCase
             $this->database()->table('users')->where('username_history', '')->update(['username_history' => null]);
             $this->database()->table('username_requests')->delete();
             $this->database()->table('gdpr_erasure')->delete();
+            $this->database()->table('access_tokens')->delete();
             $this->database()->table('users')->whereIn('id', [2, 3])->delete();
         }
     }
@@ -182,9 +183,9 @@ class GdprTest extends TestCase
     {
         $export = $this->gdprDataType(UsernameRequests::class, 2)->export();
 
-        $this->assertSame(['username-requests.json'], array_keys($export));
+        $this->assertSame(['fof-username-request/requests.json'], array_keys($export));
 
-        $requests = json_decode($export['username-requests.json'], true);
+        $requests = json_decode($export['fof-username-request/requests.json'], true);
 
         $this->assertSame(['RealName', 'Real Nick'], array_column($requests, 'requested_username'));
         $this->assertSame([false, true], array_column($requests, 'for_nickname'));
@@ -280,7 +281,7 @@ class GdprTest extends TestCase
     }
 
     /**
-     * @param array<string, string> $change
+     * @param array<string, string|bool> $change
      */
     #[Test]
     #[DataProvider('changes')]
@@ -296,11 +297,11 @@ class GdprTest extends TestCase
     }
 
     /**
-     * @return array<string, array{array<string, string>}>
+     * @return array<string, array{array<string, string|bool>}>
      */
     public static function changes(): array
     {
-        return ['decided' => [['status' => 'Rejected']], 'another name' => [['requested_username' => 'Unseen']]];
+        return ['decided' => [['status' => 'Rejected']], 'another name' => [['requested_username' => 'Unseen']], 'nickname' => [['for_nickname' => true]]];
     }
 
     #[Test]

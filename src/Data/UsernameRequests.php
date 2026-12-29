@@ -38,7 +38,7 @@ class UsernameRequests extends Type
             return null;
         }
 
-        return ['username-requests.json' => $this->encodeForExport($requests->all())];
+        return ['fof-username-request/requests.json' => $this->encodeForExport($requests->all())];
     }
 
     public function anonymize(): void

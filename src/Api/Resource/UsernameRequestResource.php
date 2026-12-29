@@ -249,7 +249,11 @@ class UsernameRequestResource extends AbstractDatabaseResource
             $user = User::query()->lockForUpdate()->find($model->user_id);
             $current = UsernameRequest::query()->lockForUpdate()->find($model->id);
 
-            if (!$user || $current?->status !== 'Sent' || $current->requested_username !== $model->getOriginal('requested_username')) {
+            if (!$user
+                || $current?->status !== 'Sent'
+                || $current->requested_username !== $model->getOriginal('requested_username')
+                || (bool) $current->for_nickname !== (bool) $model->getOriginal('for_nickname')
+            ) {
                 throw new ResourceNotFoundException($this->type(), (string) $model->id);
             }
 
