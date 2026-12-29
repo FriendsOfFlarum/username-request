@@ -11,15 +11,17 @@
 
 namespace FoF\UserRequest\Command;
 
+use Flarum\Foundation\ValidationException;
 use Flarum\Notification\NotificationSyncer;
 use Flarum\User\Event\Renamed;
-use Flarum\User\UserRepository;
+use Flarum\User\User;
 use Flarum\User\UserValidator;
 use FoF\UserRequest\Notification\RequestApprovedBlueprint;
 use FoF\UserRequest\Notification\RequestRejectedBlueprint;
 use FoF\UserRequest\UsernameRequest;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Support\Str;
+use Symfony\Contracts\Translation\TranslatorInterface;
 
 class ActOnRequestHandler
 {
@@ -27,11 +29,6 @@ class ActOnRequestHandler
      * @var UserValidator
      */
     protected $validator;
-
-    /**
-     * @var UserRepository
-     */
-    protected $users;
 
     /**
      * @var NotificationSyncer
@@ -44,16 +41,16 @@ class ActOnRequestHandler
     protected $events;
 
     /**
-     * CreateRequestHandler constructor.
-     *
-     * @param UserValidator $validator
+     * @var TranslatorInterface
      */
-    public function __construct(UserValidator $validator, UserRepository $users, NotificationSyncer $notifications, Dispatcher $events)
+    protected $translator;
+
+    public function __construct(UserValidator $validator, NotificationSyncer $notifications, Dispatcher $events, TranslatorInterface $translator)
     {
         $this->validator = $validator;
-        $this->users = $users;
         $this->notificatons = $notifications;
         $this->events = $events;
+        $this->translator = $translator;
     }
 
     /**
@@ -70,50 +67,38 @@ class ActOnRequestHandler
         $data = $command->data;
 
         $usernameRequest = UsernameRequest::findOrFail($command->requestId);
-        $user = $this->users->findOrFail($usernameRequest->user_id);
 
-        if (isset($data['attributes']['delete']) && $actor->id === $user->id) {
+        if (isset($data['attributes']['delete']) && $actor->id === (int) $usernameRequest->user_id) {
             return $usernameRequest->delete();
         }
 
         $actor->assertCan('user.viewUsernameRequests');
 
-        $usernameRequest->status = $data['attributes']['action'];
-
+        $user = null;
         $oldUsername = null;
 
-        if ($usernameRequest->status === 'Approved') {
-            $attr = $usernameRequest->for_nickname ? 'nickname' : 'username';
+        // The account may be anonymized, or the request changed, while this runs, so check and save under a lock.
+        $usernameRequest->getConnection()->transaction(function () use ($data, &$usernameRequest, &$user, &$oldUsername) {
+            $user = User::query()->lockForUpdate()->findOrFail($usernameRequest->user_id);
+            $usernameRequest = UsernameRequest::query()
+                ->where($usernameRequest->only(['status', 'requested_username', 'for_nickname']))
+                ->lockForUpdate()
+                ->findOrFail($usernameRequest->id);
 
-            // Allow for simply changing the case of a username, ie `user1` to `User1`
-            // The UserValidator will respond by saying `this username has already been taken`, so we bypass if the username is the same
-            if (Str::lower($user->username) !== Str::lower($usernameRequest->requested_username)) {
-                $this->validator->assertValid([$attr => $usernameRequest->requested_username]);
+            $usernameRequest->status = $data['attributes']['action'];
+
+            if ($usernameRequest->status === 'Approved') {
+                $oldUsername = $this->applyName($user, $usernameRequest);
+            } else {
+                $usernameRequest->reason = $data['attributes']['reason'];
             }
 
-            if ($attr === 'username') {
-                $usernameHistory = json_decode($user->username_history, true);
+            $usernameRequest->save();
+        });
 
-                $usernameHistory === null ? $usernameHistory = [] : $usernameHistory;
-
-                array_push($usernameHistory, [$user->username => time()]);
-                $user->username_history = json_encode($usernameHistory);
-
-                $oldUsername = $user->username;
-            }
-
-            /** @phpstan-ignore-next-line */
-            $user->$attr = $usernameRequest->requested_username;
-            $user->save();
-
-            if ($oldUsername) {
-                $this->events->dispatch(new Renamed($user, $oldUsername, $actor));
-            }
-        } else {
-            $usernameRequest->reason = $data['attributes']['reason'];
+        if ($oldUsername) {
+            $this->events->dispatch(new Renamed($user, $oldUsername, $actor));
         }
-
-        $usernameRequest->save();
 
         if ($usernameRequest->status === 'Approved') {
             $this->notificatons->sync(new RequestApprovedBlueprint($usernameRequest, $actor), [$user]);
@@ -122,5 +107,43 @@ class ActOnRequestHandler
         }
 
         return $usernameRequest;
+    }
+
+    /**
+     * @throws ValidationException                        if the account is anonymized
+     * @throws \Illuminate\Validation\ValidationException if the name is no longer valid
+     *
+     * @return string|null The old username, or null for a nickname.
+     */
+    protected function applyName(User $user, UsernameRequest $usernameRequest): ?string
+    {
+        if ($user->getAttribute('anonymized')) {
+            throw new ValidationException([
+                'action' => $this->translator->trans('fof-username-request.api.account_anonymized'),
+            ]);
+        }
+
+        $attr = $usernameRequest->for_nickname ? 'nickname' : 'username';
+
+        // Allow for simply changing the case of a username, ie `user1` to `User1`
+        // The UserValidator will respond by saying `this username has already been taken`, so we bypass if the username is the same
+        if (Str::lower($user->username) !== Str::lower((string) $usernameRequest->requested_username)) {
+            $this->validator->assertValid([$attr => $usernameRequest->requested_username]);
+        }
+
+        $oldUsername = $user->username;
+
+        if ($attr === 'username') {
+            $usernameHistory = json_decode((string) $user->username_history, true) ?: [];
+
+            array_push($usernameHistory, [$oldUsername => time()]);
+            $user->username_history = json_encode($usernameHistory);
+        }
+
+        /** @phpstan-ignore-next-line */
+        $user->$attr = $usernameRequest->requested_username;
+        $user->save();
+
+        return $attr === 'username' ? $oldUsername : null;
     }
 }

@@ -20,7 +20,7 @@
         }
     ],
     "require": {
-        "flarum/core": "^1.8.0"
+        "flarum/core": "^1.8.3"
     },
     "authors": [
         {
@@ -44,6 +44,7 @@
                 "color": "#fff"
             },
             "optional-dependencies": [
+                "flarum/gdpr",
                 "flarum/nicknames"
             ]
         },
@@ -58,6 +59,7 @@
         }
     },
     "require-dev": {
+        "flarum/gdpr": "^1.8.3",
         "flarum/nicknames": "^1.8",
         "flarum/phpstan": "*",
         "flarum/testing": "^1.0.0"

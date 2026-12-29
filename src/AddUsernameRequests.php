@@ -26,7 +26,5 @@ class AddUsernameRequests
             ->oldest()
             ->get();
         }
-
-        return $data;
     }
 }

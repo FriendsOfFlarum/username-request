@@ -82,4 +82,13 @@ return [
 
     (new Extend\View())
         ->namespace('fof-username-request', __DIR__.'/resources/views'),
+
+    (new Extend\Conditional())
+        ->whenExtensionEnabled('flarum-gdpr', function () {
+            return [
+                (new \Flarum\Gdpr\Extend\UserData())
+                    ->addType(Data\UsernameRequests::class)
+                    ->addPiiKeysForSerialization('username_history'),
+            ];
+        }),
 ];
