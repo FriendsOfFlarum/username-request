@@ -32,8 +32,8 @@ class UsernameRequestTest extends TestCase
         $this->extensionDeps();
 
         $this->prepareDatabase([
-            'users'            => [$this->normalUser()],
-            'group_permission' => [['group_id' => Group::GUEST_ID, 'permission' => 'searchUsers']],
+            'users'             => [$this->normalUser()],
+            'group_permission'  => [['group_id' => Group::GUEST_ID, 'permission' => 'searchUsers']],
             'username_requests' => [
                 ['id' => 1, 'user_id' => 2, 'requested_username' => 'WantedName', 'status' => 'Rejected', 'reason' => 'Private reason', 'for_nickname' => false, 'created_at' => Carbon::now()],
                 ['id' => 2, 'user_id' => 2, 'requested_username' => 'Wanted Nick', 'status' => 'Sent', 'reason' => null, 'for_nickname' => true, 'created_at' => Carbon::now()],
