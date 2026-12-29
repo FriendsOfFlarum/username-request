@@ -15,6 +15,7 @@ use Carbon\Carbon;
 use Flarum\Api\Context as FlarumContext;
 use Flarum\Api\Endpoint;
 use Flarum\Api\Resource\AbstractDatabaseResource;
+use Flarum\Api\Resource\UserResource;
 use Flarum\Api\Schema;
 use Flarum\Api\Sort\SortColumn;
 use Flarum\Foundation\ValidationException;
@@ -23,13 +24,11 @@ use Flarum\User\Exception\NotAuthenticatedException;
 use Flarum\User\Exception\PermissionDeniedException;
 use Flarum\User\User;
 use Flarum\User\UserRepository;
-use Flarum\User\UserValidator;
 use FoF\UserRequest\Notification\RequestApprovedBlueprint;
 use FoF\UserRequest\Notification\RequestRejectedBlueprint;
 use FoF\UserRequest\UsernameRequest;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Str;
 use Symfony\Contracts\Translation\TranslatorInterface;
 use Tobyz\JsonApiServer\Context;
 use Tobyz\JsonApiServer\Exception\ResourceNotFoundException;
@@ -37,7 +36,6 @@ use Tobyz\JsonApiServer\Exception\ResourceNotFoundException;
 class UsernameRequestResource extends AbstractDatabaseResource
 {
     public function __construct(
-        protected UserValidator $validator,
         protected UserRepository $users,
         protected NotificationSyncer $notifications,
         protected Dispatcher $events,
@@ -118,19 +116,10 @@ class UsernameRequestResource extends AbstractDatabaseResource
                     $actor = $context->getActor();
                     $forNickname = $this->isNicknameRequest($context);
 
-                    $attr = $forNickname ? 'nickname' : 'username';
+                    $username = $this->resetsNickname($actor, $forNickname, $username) ? null : $username;
 
-                    // Setting nickname to username by making nickname null so
-                    // it falls back to username.
-                    if ($forNickname && $username === $actor->username) {
-                        $username = null;
-                    }
-
-                    // Allow for simply changing the case of a username, ie `user1` to `User1`
-                    // The UserValidator will respond by saying `this username has already been taken`, so we bypass if the username is the same
-                    if (Str::lower($actor->username) !== Str::lower((string) $username)) {
-                        $this->validator->assertValid([$attr => $username]);
-                    }
+                    $userContext = $this->userContext($actor, $context);
+                    $this->assertNameValid($this->nameField($forNickname, $userContext), $username, $userContext);
 
                     $usernameRequest->requested_username = $username;
                 }),
@@ -253,7 +242,7 @@ class UsernameRequestResource extends AbstractDatabaseResource
             }
 
             if ($model->status === 'Approved') {
-                $this->applyName($user, $model);
+                $this->applyName($user, $model, $context);
             }
 
             parent::update($model, $context);
@@ -266,7 +255,66 @@ class UsernameRequestResource extends AbstractDatabaseResource
         return $model;
     }
 
-    protected function applyName(User $user, UsernameRequest $request): void
+    /**
+     * A nickname of null falls back to the username, so requesting the username as nickname resets it.
+     */
+    protected function resetsNickname(User $user, bool $forNickname, ?string $name): bool
+    {
+        return $forNickname && $name === $user->username;
+    }
+
+    /**
+     * Requested names are validated and set by the user API's own fields, including what extensions add to them.
+     */
+    protected function userContext(User $user, FlarumContext $context): FlarumContext
+    {
+        /** @var UserResource $resource */
+        $resource = $this->api->getResource(UserResource::class);
+
+        return $context
+            ->withCollection($resource)
+            ->withResource($resource)
+            ->withEndpoint(Endpoint\Update::make())
+            ->withModel($user);
+    }
+
+    protected function nameField(bool $forNickname, FlarumContext $userContext): Schema\Str
+    {
+        /** @var UserResource $resource */
+        $resource = $userContext->resource;
+        $name = $forNickname ? 'nickname' : 'username';
+        /** @var Schema\Str|null $field */
+        $field = $userContext->fields($resource)[$name] ?? null;
+
+        if (!$field) {
+            throw new ValidationException([
+                $name => $this->translator->trans('fof-username-request.api.nicknames_disabled'),
+            ]);
+        }
+
+        return $field;
+    }
+
+    protected function assertNameValid(Schema\Str $field, ?string $name, FlarumContext $userContext): void
+    {
+        /** @var UserResource $resource */
+        $resource = $userContext->resource;
+        $rules = $field->getValidationRules($userContext)[$field->name];
+
+        // Null resets a nickname; validation would skip the other rules for a blank name.
+        if ($name !== null || !$field->nullable) {
+            array_unshift($rules, 'required');
+        }
+
+        $resource->validationFactory()->make(
+            [$field->name => $name],
+            [$field->name => $rules],
+            $field->getValidationMessages($userContext),
+            $field->getValidationAttributes($userContext)
+        )->validate();
+    }
+
+    protected function applyName(User $user, UsernameRequest $request, FlarumContext $context): void
     {
         if ($user->getAttribute('anonymized')) {
             throw new ValidationException([
@@ -274,24 +322,23 @@ class UsernameRequestResource extends AbstractDatabaseResource
             ]);
         }
 
-        $attr = $request->for_nickname ? 'nickname' : 'username';
-
-        // Allow for simply changing the case of a username, ie `user1` to `User1`
-        // The UserValidator will respond by saying `this username has already been taken`, so we bypass if the username is the same
-        if (Str::lower($user->username) !== Str::lower((string) $request->requested_username)) {
-            $this->validator->assertValid([$attr => $request->requested_username]);
+        // The member may have been renamed since the request was made.
+        if ($this->resetsNickname($user, $request->for_nickname, $request->requested_username)) {
+            $request->requested_username = null;
         }
 
-        if ($request->for_nickname) {
-            $user->setAttribute('nickname', $request->requested_username);
-        } else {
+        $userContext = $this->userContext($user, $context);
+        $field = $this->nameField($request->for_nickname, $userContext);
+        $this->assertNameValid($field, $request->requested_username, $userContext);
+
+        if (!$request->for_nickname) {
             $usernameHistory = json_decode($user->username_history ?? '[]', true) ?: [];
 
             array_push($usernameHistory, [$user->username => time()]);
             $user->username_history = json_encode($usernameHistory);
-            $user->rename((string) $request->requested_username);
         }
 
+        $field->setValue($user, $request->requested_username, $userContext);
         $user->save();
     }
 
