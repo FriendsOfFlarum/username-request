@@ -97,6 +97,7 @@ fof-username-request:
 
   api:
     account_anonymized: This account has been anonymized, so its name can't be changed.
+    nicknames_disabled: Nicknames are turned off on this forum.
 
   email:
     body:

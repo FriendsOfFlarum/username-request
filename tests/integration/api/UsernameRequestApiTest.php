@@ -12,6 +12,8 @@
 namespace FoF\UserRequest\Tests\integration\api;
 
 use Carbon\Carbon;
+use Flarum\Api\Resource\UserResource;
+use Flarum\Api\Schema;
 use Flarum\Extend;
 use Flarum\Group\Group;
 use Flarum\Testing\integration\RetrievesAuthorizedUsers;
@@ -102,11 +104,7 @@ class UsernameRequestApiTest extends TestCase
     #[Test]
     public function member_can_create_nickname_request(): void
     {
-        $this->prepareDatabase([
-            'group_permission' => [
-                ['group_id' => Group::MEMBER_ID, 'permission' => 'user.requestNickname'],
-            ],
-        ]);
+        $this->allowNicknameRequestsForMembers();
 
         $response = $this->send(
             $this->request('POST', '/api/username-requests', [
@@ -204,13 +202,18 @@ class UsernameRequestApiTest extends TestCase
         $this->assertResponseStatus($response, 401);
     }
 
-    private function onlyNicknamePermissionForMembers(): void
+    private function allowNicknameRequestsForMembers(): void
     {
         $this->prepareDatabase([
             'group_permission' => [
                 ['group_id' => Group::MEMBER_ID, 'permission' => 'user.requestNickname'],
             ],
         ]);
+    }
+
+    private function onlyNicknamePermissionForMembers(): void
+    {
+        $this->allowNicknameRequestsForMembers();
 
         $this->app();
         $this->database()->table('group_permission')
@@ -750,6 +753,134 @@ class UsernameRequestApiTest extends TestCase
         $this->assertResponseStatus($this->send($this->createRequest(2, 'a b', false, 'too-obscure')), 422);
 
         $this->assertSame('Requested', UsernameRequest::findOrFail($id)->requested_username);
+    }
+
+    /**
+     * @return array<string, array{string, bool}>
+     */
+    public static function namesTheUserApiRefuses(): array
+    {
+        return [
+            'username of digits only'           => ['12345', false],
+            "username, someone's nickname"      => ['Boss', false],
+            'nickname with link characters'     => ['[a](b)', true],
+            'nickname not matching the pattern' => ['abc123', true],
+            'nickname too short'                => ['ab', true],
+            'nickname too long'                 => ['abcdefghijk', true],
+            "nickname, someone's username"      => ['moderator', true],
+            "nickname, someone's nickname"      => ['Boss', true],
+        ];
+    }
+
+    #[Test]
+    #[DataProvider('namesTheUserApiRefuses')]
+    public function a_requested_name_follows_the_user_apis_rules(string $name, bool $forNickname): void
+    {
+        $this->nicknameRules();
+
+        $this->assertResponseStatus($this->send($this->createRequest(2, $name, $forNickname, 'too-obscure')), 422);
+        $this->assertSame(0, UsernameRequest::query()->count());
+
+        // Requested before the rules were set up this way, or before the name was taken.
+        $id = $this->pendingRequest(['requested_username' => $name, 'for_nickname' => $forNickname])->id;
+
+        $this->assertResponseStatus($this->send($this->decide(1, $id, 'Approved')), 422);
+        $user = User::findOrFail(2);
+        $this->assertSame(['normal', null], [$user->username, $user->nickname]);
+    }
+
+    /**
+     * @return array<string, array{string, bool, array{string, ?string}}>
+     */
+    public static function namesTheUserApiAccepts(): array
+    {
+        return [
+            'username in different capitals'     => ['Normal', false, ['Normal', 'Old Nick']],
+            'own username in different capitals' => ['Normal', true, ['normal', 'Normal']],
+            'nickname'                           => ['New Nick', true, ['normal', 'New Nick']],
+            'own username resets the nickname'   => ['normal', true, ['normal', null]],
+        ];
+    }
+
+    /**
+     * @param array{string, ?string} $expected
+     */
+    #[Test]
+    #[DataProvider('namesTheUserApiAccepts')]
+    public function a_name_the_user_api_accepts_can_be_requested_and_approved(string $name, bool $forNickname, array $expected): void
+    {
+        $this->nicknameRules();
+        $this->app();
+        User::query()->whereKey(2)->update(['nickname' => 'Old Nick']);
+
+        $response = $this->send($this->createRequest(2, $name, $forNickname, 'too-obscure'));
+        $this->assertResponseStatus($response, 201);
+
+        $this->assertResponseStatus($this->send($this->decide(1, (int) json_decode((string) $response->getBody(), true)['data']['id'], 'Approved')), 200);
+        $user = User::findOrFail(2);
+        $this->assertSame($expected, [$user->username, $user->nickname]);
+    }
+
+    #[Test]
+    public function a_blank_nickname_is_refused_rather_than_resetting_it(): void
+    {
+        $this->allowNicknameRequestsForMembers();
+
+        $this->assertResponseStatus($this->send($this->createRequest(2, ' ', true, 'too-obscure')), 422);
+
+        $id = $this->pendingRequest(['requested_username' => ' ', 'for_nickname' => true])->id;
+        $this->assertResponseStatus($this->send($this->decide(1, $id, 'Approved')), 422);
+    }
+
+    #[Test]
+    public function approving_a_nickname_that_has_become_the_username_resets_it(): void
+    {
+        $this->app();
+        $id = $this->pendingRequest(['requested_username' => 'normal', 'for_nickname' => true])->id;
+        User::query()->whereKey(2)->update(['nickname' => 'Old Nick']);
+
+        $this->assertResponseStatus($this->send($this->decide(1, $id, 'Approved')), 200);
+        $this->assertNull(User::findOrFail(2)->nickname);
+    }
+
+    #[Test]
+    public function a_nickname_reset_follows_rules_extensions_add(): void
+    {
+        $this->extend(
+            (new Extend\ApiResource(UserResource::class))
+                ->field('nickname', fn (Schema\Str $field) => $field->rule('filled'))
+        );
+        $this->allowNicknameRequestsForMembers();
+
+        $this->assertResponseStatus($this->send($this->createRequest(2, 'normal', true, 'too-obscure')), 422);
+
+        $id = $this->pendingRequest(['requested_username' => 'normal', 'for_nickname' => true])->id;
+        $this->assertResponseStatus($this->send($this->decide(1, $id, 'Approved')), 422);
+    }
+
+    #[Test]
+    public function nicknames_cannot_be_requested_or_approved_without_flarum_nicknames(): void
+    {
+        $this->extensions = ['fof-username-request'];
+        $this->allowNicknameRequestsForMembers();
+
+        $this->assertResponseStatus($this->send($this->createRequest(2, 'New Nick', true, 'too-obscure')), 422);
+
+        $id = $this->pendingRequest(['requested_username' => 'New Nick', 'for_nickname' => true])->id;
+        $this->assertResponseStatus($this->send($this->decide(1, $id, 'Approved')), 422);
+        $this->assertResponseStatus($this->send($this->decide(1, $id, 'Rejected')), 200);
+    }
+
+    private function nicknameRules(): void
+    {
+        $this->setting('flarum-nicknames.min', 3);
+        $this->setting('flarum-nicknames.max', 10);
+        $this->setting('flarum-nicknames.regex', '^[a-zA-Z \[\]()]+$');
+        $this->setting('flarum-nicknames.unique', true);
+        $this->prepareDatabase([
+            User::class => [['id' => 5, 'username' => 'boss_user', 'nickname' => 'Boss', 'email' => 'boss@machine.local', 'is_email_confirmed' => 1]],
+        ]);
+        $this->allowNicknameRequestsForMembers();
     }
 
     /**
